@@ -1,5 +1,29 @@
 # Proof Forge · 证明工坊
 
+## v3.0 · 从验证失败到可重放的反例
+
+在项目根目录用同一份淘汰赛规约比较正确和错误实现。首次使用先按下文安装依赖。
+
+```powershell
+.\.venv\Scripts\python.exe -m proof_forge verify examples/tournament.py
+.\.venv\Scripts\python.exe -m proof_forge verify examples/tournament.py --spec examples/tournament_weak.toml
+.\.venv\Scripts\python.exe -m proof_forge verify examples/tournament_bug.py --spec examples/tournament.toml
+.\.venv\Scripts\python.exe -m proof_forge verify examples/tournament_bug.py --spec examples/tournament.toml --replay 6
+```
+
+| 场景 | 结果 | 退出码 |
+|---|---|---|
+| 证明全部通过 | PROVED | 0 |
+| 证明未完成，未确认真实错误 | UNKNOWN | 1 |
+| 空前提、输入非法、检查异常或模型冲突 | INVALID_SPEC 或错误诊断 | 2 |
+| 合法输入重放，确认返回值违反规约 | DISPROVED | 3 |
+
+- verify 在部分正确性未证且输入域非空时自动搜索。只缺终止性证明时不搜索返回值错误。--proof-only 保留 v2.0 的纯符号模式，不执行原函数。
+- --bound 8 表示逐一检查恰好执行 0 到 8 轮后退出的路径。默认 8，可设 0 到 1000。最先找到的深度不保证输入数值最小。搜索不使用候选不变量或度量。--timeout-ms 对每条证明义务分别计时，额外为整次反例搜索设置共享求解预算，默认 5000 毫秒。
+- NO_WITNESS 表示该范围已检查完。SEARCH_TIMEOUT 和 SEARCH_UNKNOWN 表示未完成。任何一种均不能升级成证明。--replay 按形参顺序指定整数，替代自动搜索。MATCH 只表示该输入通过。REPLAY_LIMIT 与 REPLAY_TIMEOUT 不能证明死循环。
+- 对满足前提的候选，先按 IR 运行并记录轨迹，再用独立 CPython 进程重放经过前端检查的同一份源码。两者返回值一致且具体后置条件为假才确认违反规约。轨迹来自 IR。简单的 result == 表达式会显示期望值，其他规约直接展示条件。
+- 仅用于受信任、满足受限语法的本地小程序。子进程采用 -I -S、限制内置名称及 2 秒超时，不提供完整沙箱或内存隔离。规约是否符合人意仍由人确认。未接入 AI。
+
 ## v2.0 · 从 Python 源码生成验证条件
 
 从项目根目录执行以下命令。首次使用先按下文安装依赖，建议 Python 3.13。
@@ -11,7 +35,7 @@
 .\.venv\Scripts\python.exe -m proof_forge verify examples/tournament.py --spec examples/tournament_weak.toml
 ```
 
-前三项预期为 PROVED。最后一项删去了守恒关系，退出义务会有局部反模型，终止性仍已证，整体 UNKNOWN。只读取源码和规约，不运行用户 Python。每次求解的预算可通过 --timeout-ms 设置，默认 5000 毫秒。退出码依次为成功 0、未知 1、输入错误或空前提 2。
+前三项预期为 PROVED。最后一项删去了守恒关系，退出义务会有局部反模型，终止性仍已证，整体 UNKNOWN。加 --proof-only 可禁用 v3.0 的重放。每次求解的预算可通过 --timeout-ms 设置，默认 5000 毫秒。退出码依次为成功 0、未知 1、输入错误或空前提 2。
 
 ### 如何验证自己的函数
 
@@ -31,7 +55,7 @@ rank = "n - 1"
 - 有循环必须给出 proof，无循环应省略。invariant 和 rank 可以引用原始输入和循环头已定义变量，不允许当前变量与输入快照同名。整数度量要求进入循环时非负且每次迭代严格下降。
 - 表达式与源码用相同的整数、比较与逻辑子集。规约仅按表达式解析，不支持函数调用。TOML 字段必须精确匹配。循环内首次赋值的临时变量不属于循环头状态。
 - symbolic.py 依次符号执行循环前缀、单次循环体和退出后的语句，分支用 Z3 If 合并。core.py 分别检查五个循环义务。无循环时只检查前提能否推出返回目标，终止性来自受限语法。--verbose 可查看代入结果和每项命题。
-- 验证基于数学整数、总定义运算和受信任的翻译，忽略实际资源耗尽。手写与自动模型等价测试只覆盖淘汰赛一例。尚无原程序反例重放与 AI 推断。
+- 验证基于数学整数、总定义运算和受信任的翻译，忽略实际资源耗尽。手写与自动模型等价测试只覆盖淘汰赛一例。v3.0 增加了重放，尚无 AI 推断。
 
 ## 旧版入口与语法范围
 
@@ -51,7 +75,7 @@ rank = "n - 1"
 - 单变量赋值和增强赋值，整数加减、常量乘法、正整数常量整除和取模。条件为单次整数比较及 and/or/not 组合。
 - if/elif/else，至多一个函数顶层 while。分支合并时只保留两侧都已定义的变量。循环体可能一次都不执行。
 - 暂不接收类、调用、导入、容器、布尔值作为整数、链式比较、提前返回、嵌套循环与 while-else。先把力扣包装拆成独立函数。
-- frontend.py 检查 AST 并转换，ir.py 定义结构，interpreter.py 按顺序执行，inspect_cli.py 展示结果。命令不会导入或执行源文件，仅在测试中调用仓库自带的可信参考函数。循环轮数限制不能替代内存、时间等资源隔离。
+- frontend.py 检查 AST 并转换，ir.py 定义结构，interpreter.py 按顺序执行，inspect_cli.py 展示结果。inspect 命令不会导入或执行源文件，仅在测试中调用仓库自带的可信参考函数。循环轮数限制不能替代内存、时间等资源隔离。
 - tests/test_frontend.py 覆盖 897 组 Python 与 IR 返回值对照。有限样本不能证明转换始终可靠。
 
 ### 手写模型验证（保留 v1.0 功能）

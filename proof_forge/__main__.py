@@ -9,6 +9,7 @@ from .tournament import tournament
 
 
 def verify_file(argv):
+    from .counterexample import diagnose
     from .frontend import parse
     from .symbolic import build
     from .core import Loop
@@ -18,14 +19,25 @@ def verify_file(argv):
     parser.add_argument("--spec", type=Path, help="默认读取同名 .toml")
     parser.add_argument("--timeout-ms", type=int, default=5000)
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--bound", type=int, default=8, help="最大循环轮数")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--proof-only", action="store_true", help="关闭搜索与原程序重放")
+    mode.add_argument("--replay", type=int, nargs="*", help="按形参顺序重放整数输入")
     args = parser.parse_args(argv)
     if not 0 < args.timeout_ms <= 2147483647:
         parser.error("超时需为 1 到 2147483647 毫秒")
+    if not 0 <= args.bound <= 1000:
+        parser.error("循环轮数上限应在 0 到 1000 之间")
     spec = args.spec or args.file.with_suffix(".toml")
     try:
-        fn = parse(args.file.read_text(encoding="utf-8-sig"))
-        model = build(fn, spec.read_text(encoding="utf-8-sig"))
+        source = args.file.read_text(encoding="utf-8-sig")
+        contract = spec.read_text(encoding="utf-8-sig")
+        fn = parse(source)
+        model = build(fn, contract)
         report = verify(model, args.timeout_ms)
+        evidence = None if args.proof_only else diagnose(
+            source, contract, fn, model, report, bound=args.bound, timeout_ms=args.timeout_ms,
+            inputs=None if args.replay is None else tuple(args.replay))
     except (ValueError, SyntaxError, OSError, RecursionError) as exc:
         print(f"INPUT_ERROR | {exc}")
         return 2
@@ -39,7 +51,7 @@ def verify_file(argv):
             print("不变量：", model.invariant)
             print("度量：", model.rank)
     print("代入返回值后的目标：", model.post)
-    return display(model, report, args.verbose)
+    return display(model, report, args.verbose, evidence)
 
 
 def main():
@@ -64,7 +76,17 @@ def main():
     return display(loop, report, args.verbose)
 
 
-def display(loop, report, verbose):
+HINTS = {
+    "init": "初始状态未被候选不变量覆盖",
+    "preserve": "候选不变量无法保持，请检查转移和不变量",
+    "exit": "退出条件与不变量不足以推出目标",
+    "lower_bound": "度量可能为负",
+    "decrease": "度量未必严格下降",
+    "return": "返回条件出现反模型",
+}
+
+
+def display(loop, report, verbose, evidence=None):
     print(f"输入域 {loop.pre} : {report.domain.status}")
     if report.domain.status == "unsat":
         print("没有合法输入，拒绝空真证明。")
@@ -80,11 +102,36 @@ def display(loop, report, verbose):
             if verbose:
                 print("    待证：", vc)
             if check.status == "sat":
+                print("   ", HINTS[name])
                 print("    局部反模型（未确认程序错误）：", check.detail)
             elif check.detail:
                 print("    求解器原因：", check.detail)
         print("部分正确性：", "已证" if report.partial else "未证")
         print("终止性：", "已证" if report.termination else "未证")
+    if evidence is not None:
+        print("反例诊断：", evidence.status, evidence.detail)
+        if evidence.status in ("SEARCH_UNKNOWN", "SEARCH_TIMEOUT"):
+            print(f"搜索停在第 {evidence.depth} 轮，该深度尚未判定。")
+        if evidence.status == "NO_WITNESS":
+            print(f"0 到 {evidence.depth} 轮内未找到违反规约的输入，不能据此证明正确。")
+        if evidence.status in ("MATCH", "VIOLATION"):
+            print("重放参数：", evidence.inputs, "循环轮数：", evidence.depth)
+            for i, state in enumerate(evidence.states):
+                print(f"  第 {i} 轮后：{state}")
+            print("Python 与 IR 返回值：", evidence.actual)
+            if evidence.expected is not None:
+                print("规约期望：", evidence.expected)
+            if evidence.status == "VIOLATION":
+                print("结论： DISPROVED")
+                return 3
+            print("该输入满足规约，单次重放不增加证明保证。")
+        elif evidence.status in ("MODEL_MISMATCH", "OUTSIDE_DOMAIN", "REPLAY_ERROR"):
+            print("检查异常或输入不合法，不发布验证结论。")
+            return 2
+        elif evidence.status in ("REPLAY_TIMEOUT", "REPLAY_LIMIT"):
+            print("重放未完成，无法据此判断不终止。")
+            print("结论： UNKNOWN")
+            return 1
     print("结论：", report.verdict)
     return {"PROVED": 0, "UNKNOWN": 1, "INVALID_SPEC": 2}[report.verdict]
 

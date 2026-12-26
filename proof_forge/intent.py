@@ -4,6 +4,7 @@ import json
 from . import provider
 from .sequence import GOALS
 from .frequency import PRESETS
+from .stream import EXAMPLES
 
 TWO = {"majority": "主元素", "two_thirds": "严格超过三分之二",
        "count_max": "最大值出现次数", "count_min": "最小值出现次数",
@@ -25,7 +26,8 @@ examples 必填，只抄题面明确提供的输入和整数输出，没有就 [
 pages 每页 k 条求页数，零条零页。batch 每满 k 个得 v 分，剩余不计。
 mod 非负数除以 k 的余数。knockout 单败淘汰直到冠军的场数，无参数。
 以下列表目标没有额外参数：
-""" + json.dumps({**GOALS, **{k: PRESETS[v].description for k, v in TWO.items()}}, ensure_ascii=False) + """
+""" + json.dumps({**GOALS, **{k: PRESETS[v].description for k, v in TWO.items()},
+                  **{k: "非空整数列表，" + v[0] for k, v in EXAMPLES.items()}}, ensure_ascii=False) + """
 允许把非负元素的题推广到整数，线性打家劫舍为 gap1。圆环、强制选择、交易多次或有手续费等不匹配目标请拒绝。
 最大连续子数组和若未说明能否取空段，且样例不能区分，返回 kind 为 ambiguous。
 其他无法表达或关键信息不足的题返回 {"kind":"unsupported","examples":[]}。不要输出代码。
@@ -44,6 +46,7 @@ def decode(raw):
         raise ValueError("AI 未找到匹配目标，请核对支持范围，或手动选择")
     labels = {key: label for label, key in OPTIONS.items()}
     labels.update(TWO)
+    labels.update({k: v[0] for k, v in EXAMPLES.items()})
     pattern, fields = SCHEMA.get(kind, (labels.get(kind), ()))
     if pattern is None or set(obj) != {"kind", "examples", *fields}:
         raise ValueError("AI 提出的规则不在支持范围内")

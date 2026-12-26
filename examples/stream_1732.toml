@@ -1,0 +1,2 @@
+[sequence]
+compose = "high(max(0, prefix_sum(value)))"

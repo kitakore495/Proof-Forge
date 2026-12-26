@@ -10,7 +10,7 @@ from .frontend import condition
 from .symbolic import term
 
 
-def labels(kind, variables):
+def labels(kind, variables, custom=None):
     from .sequence import GAPS
     roles = {"profit": ("历史最低价", "历史最大利润"), "sum": ("前缀和",),
              "nonempty": ("最大非空后缀和", "历史最大非空段和"),
@@ -20,7 +20,8 @@ def labels(kind, variables):
     prefix = "R"
     while any(name.startswith(prefix) for name in variables):
         prefix = "_" + prefix
-    return {prefix + str(i): role for i, role in enumerate(roles[kind])}
+    descriptions = roles[kind] if custom is None else custom
+    return {prefix + str(i): role for i, role in enumerate(descriptions)}
 
 
 def infer(entry, current, following, domain, names):

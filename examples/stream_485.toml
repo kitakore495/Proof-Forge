@@ -1,0 +1,2 @@
+[sequence]
+compose = "high(streak(value == 1))"

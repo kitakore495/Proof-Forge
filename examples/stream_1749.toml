@@ -1,0 +1,2 @@
+[sequence]
+compose = "high(max(suffix(value), suffix(-value)))"

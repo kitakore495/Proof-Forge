@@ -1,0 +1,2 @@
+[sequence]
+compose = "high(value - low(value) if value > low(value) else -1)"

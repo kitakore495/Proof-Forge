@@ -12,6 +12,7 @@ from .core import query
 from .counterexample import _native
 from .frontend import block, integer
 from .symbolic import execute, term
+from .stream import Stream
 
 
 GOALS = {
@@ -192,23 +193,29 @@ def parse_scan(source, kind):
 
 def analyze_scan(source, spec, bound, *, mode="ranges", deepseek=False, candidates=None):
     data = tomllib.loads(spec)
-    if set(data) != {"sequence"} or not isinstance(data["sequence"], dict) or set(data["sequence"]) not in ({"goal"}, {"goal", "relations"}):
-        raise ValueError("列表规约需要 goal，可附加 relations")
-    kind = data["sequence"]["goal"]
-    if not isinstance(kind, str) or kind not in GOALS:
+    config = data.get("sequence")
+    if set(data) != {"sequence"} or not isinstance(config, dict) or set(config) - {"relations"} not in ({"goal"}, {"compose"}):
+        raise ValueError("列表规约需要 goal 或 compose，可附加 relations")
+    stream = Stream(config["compose"]) if "compose" in config else None
+    kind = "compose" if stream else config["goal"]
+    if not stream and (not isinstance(kind, str) or kind not in GOALS):
         raise ValueError("未知列表目标")
+    description = ("非空整数列表，返回末项的组合统计 " + stream.roles[-1]
+                   if stream else GOALS[kind])
     name, arr, initial, item, body, result = parse_scan(source, kind)
 
     def start(x):
         env = {}
         for k, expr in initial.items():
             env[k] = x if expr is None else term(expr, env)
-        return env, initial_reference(kind, x)
+        return env, stream.advance(None, x) if stream else initial_reference(kind, x)
 
     def step(env, ref, x, *, first_item=False):
         after = execute(body, {**env, item: x})
         # Nonempty goals already summarize the first item at initialization.
-        return {k: after[k] for k in initial}, ref if first_item else reference(kind, ref, x)
+        if not first_item:
+            ref = stream.advance(ref, x) if stream else reference(kind, ref, x)
+        return {k: after[k] for k in initial}, ref
 
     first, x = z3.Ints("scan_first scan_next")
     base, initial_ref = start(first)
@@ -217,14 +224,15 @@ def analyze_scan(source, spec, bound, *, mode="ranges", deepseek=False, candidat
     variables = {k: z3.FreshInt("acc") for k in initial}
     refs = tuple(z3.FreshInt("ref") for _ in initial_ref)
     after, next_ref = step(variables, refs, x)
-    info = dict(function=name, parameters=[arr], contract={"ensures": GOALS[kind]},
-                sequence=kind, steps=[], api_calls=0, status="UNKNOWN", bound=bound)
-    aliases = relations.labels(kind, initial)
+    info = dict(function=name, parameters=[arr], contract={"ensures": description},
+                sequence=kind, steps=[], api_calls=0, status="UNKNOWN", bound=bound,
+                termination=True)
+    aliases = relations.labels(kind, initial, stream.roles if stream else None)
     names = (*initial, *aliases)
     info["roles"] = aliases
 
     def domain(ref):
-        facts = []
+        facts = stream.facts(ref) if stream else []
         if kind in GAPS:
             facts.append(ref[0] >= 0)
             facts.extend(a <= b for a, b in zip(ref, ref[1:]))
@@ -256,7 +264,8 @@ def analyze_scan(source, spec, bound, *, mode="ranges", deepseek=False, candidat
                                   checks=checks, status=checks[label]))
         if len(checks) != 3 or checks[label] != "unsat":
             return False
-        proof = f'[sequence]\ngoal = "{kind}"\n'
+        proof = ("[sequence]\ncompose = " + json.dumps(config["compose"]) + "\n"
+                 if stream else f'[sequence]\ngoal = "{kind}"\n')
         if keys is None:
             proof += "relations = " + json.dumps(rules, ensure_ascii=False) + "\n"
         info.update(status="PROVED", mapping=keys, method=method, relations=rules, proof=proof)
@@ -330,7 +339,7 @@ def analyze_scan(source, spec, bound, *, mode="ranges", deepseek=False, candidat
         values = [bad.assignment.get(str(v), 0) for v in xs[:n]]
         pairs = [(v, z3.IntVal(t)) for v, t in zip(xs, values)]
         concrete = lambda e: z3.simplify(z3.substitute(e, *pairs) if pairs else e).as_long()
-        goal = expected(kind, values)
+        goal = stream.expected(values) if stream else expected(kind, values)
         try:
             actual = _native(source, name, (values,))
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -349,7 +358,7 @@ def analyze_scan(source, spec, bound, *, mode="ranges", deepseek=False, candidat
             raise ValueError("列表候选需要 relations 数组")
         attempt("offline", obj["relations"])
     elif deepseek:
-        rules = relations.propose(source, GOALS[kind], initial, aliases, info)
+        rules = relations.propose(source, description, initial, aliases, info)
         if rules is not None:
             attempt("deepseek", rules)
     return info

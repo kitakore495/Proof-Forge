@@ -7,6 +7,7 @@ import sys
 
 from .frontend import parse
 from .frequency import PRESETS
+from .stream import EXAMPLES, Stream
 from .sequence import EMPTY, GAPS, GOALS, expected, parse_scan
 
 OPTIONS = {
@@ -17,7 +18,8 @@ OPTIONS = {
     "求和": "sum",
 }
 OPTIONS.update({f"至少跳过{k}项的最大总和": key for key, k in GAPS.items()})
-MENU = [*OPTIONS, "每页 K 条", "每 K 个得 V 分", "除以 K 的余数", "单败淘汰赛场数", *PRESETS]
+COMPOSED = dict(EXAMPLES.values())
+MENU = [*OPTIONS, "每页 K 条", "每 K 个得 V 分", "除以 K 的余数", "单败淘汰赛场数", *PRESETS, *COMPOSED]
 
 
 def choose(examples):
@@ -37,6 +39,10 @@ def choose(examples):
             possible.extend(label for label, rule in PRESETS.items()
                             if all((xs or rule.allows_empty) and rule.expected(xs) == result
                                    for xs, result in cases))
+            for label, expression in COMPOSED.items():
+                stream = Stream(expression)
+                if all(xs and stream.expected(xs) == result for xs, result in cases):
+                    possible.append(label)
             if not possible:
                 raise ValueError("当前列表目标都与样例冲突，请核对样例或更换目标")
             print("与样例相符的目标（仍需确认）  " + "、".join(possible))
@@ -56,6 +62,19 @@ def choose(examples):
 
 def draft(source, goal):
     goal = goal.replace(" ", "")
+    if goal in COMPOSED:
+        name, *_ = parse_scan(source, "compose")
+        expression = COMPOSED[goal]
+        stream = Stream(expression)
+
+        def composed(xs):
+            if type(xs) is not list or len(xs) > 64 or any(type(x) is not int for x in xs):
+                raise ValueError("预览样例需要最多 64 项的非空整数列表")
+            return stream.expected(xs)
+
+        samples = [[-5, -2], [1, 1, 0, 1], [7, 1, 5, 3], [3]]
+        return (name, "非空整数列表，" + goal, "[sequence]\ncompose = " +
+                json.dumps(expression) + "\n", samples, composed)
     if goal in PRESETS:
         from .twopass import parse as parse_two
         rule = PRESETS[goal]

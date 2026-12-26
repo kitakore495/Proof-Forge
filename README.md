@@ -2,6 +2,47 @@
 
 把一段受限 Python 函数和人工确认的规约交给验证器。程序先从 AST 构建整数状态转移，尝试寻找循环不变量和终止度量，再由 Z3 独立检查。线索可以来自模板、离线模型回答或人工。验证失败时，系统尝试重放实际错误输入。
 
+## v3.22 · 组合列表规约与 AI 局部补充实验
+
+给非空整数列表定义一连串统计量，最后一个位置的结果作为返回目标。例如求连续子数组和的最大绝对值。
+
+```toml
+[sequence]
+compose = "high(max(suffix(value), suffix(-value)))"
+```
+
+每个位置先算内层，再更新外层。所有前缀都含当前位置。high(value) 对全负列表返回负数。要让零参与比较，显式写 max(0, high(value))。
+
+| 运算 | 在当前位置的含义 |
+|---|---|
+| value | 当前元素 |
+| prefix_sum(e) | 至今所有 e 的总和 |
+| high(e)、low(e) | 至今 e 的最大值、最小值 |
+| suffix(e) | 以当前位置结尾的最大后缀和，允许空段 |
+| streak(p) | 以当前位置结尾且连续满足比较条件 p 的项数 |
+| max(a,b)、min(a,b) | 当前两个值中较大、较小的那个 |
+| a if p else b | 按当前比较结果选值 |
+
+还可用整数、加减、取负和单次比较。[组合编译器](proof_forge/stream.py) 只接受白名单语法，限 12 个统计量，程序为一次只读列表遍历。复用重复子表达式，保留部分中间极值。定义关系与推断出的不变量一起检查初始、保持、出口。失败时另用切片语义、原函数和符号执行核对短反例。信任前端、统计递推定义和 Z3。规约与原题的对应仍需人核对。中文菜单和题面助手可选以下四种目标，自定义组合可写 TOML。旧 goal 与 compose 二选一。
+
+| 原解答 | 组合规约 |
+|---|---|
+| [1732](examples/stream_1732.py) | high(max(0, prefix_sum(value))) |
+| [485](examples/stream_485.py) | high(streak(value == 1)) |
+| [2016](examples/stream_2016.py) | high(value - low(value) if value > low(value) else -1) |
+| [1749](examples/stream_1749.py) | high(max(suffix(value), suffix(-value))) |
+
+```powershell
+& $py -m proof_forge check examples/stream_1749.py --bound 0
+& $py -m proof_forge spec examples/stream_485.py --goal '最长连续1的长度' --example '[1,1,0,1]=2' --out ones-preview.toml
+& $py -m experiments.stream_review
+& $py -m experiments.patch_review --replay experiments/patch_samples.jsonl
+```
+
+以上命令离线。v3.21 的历史审计脚本保留原始缺失规约，[新版复测](experiments/stream_review.py) 只补四份规约，不改程序。[AI 对照说明](experiments/patch_review.md) 单独比较整段替换和只补缺失条件，不改变默认验证流程。
+
+同一批 21 个主程序获证数从 10 增至 14。1 个证明未决，6 个仍有前端和规约缺口。四个新增目标都是已知开发题。1749 另用包含零的前缀和极差作规约，同一份解答与前缀极值实现均获证。这是针对同一目标的表示对照。
+
 ## v3.21 · 跨算法评估
 
 [逐题结论、原题链接和复现方法](experiments/leetcode_review.md) 覆盖 21 个自写主程序、4 个等价写法和 6 个错误变体。冻结 v3.20 的验证器。主程序 10 个获证，1 个证明未决，4 个缺规约，6 个同时缺规约和前端支持。扩展组只有 2/13 获证。两处整数循环未决现场共四次模型请求，未直接增加证明。仓库附离线回答与事后对照。

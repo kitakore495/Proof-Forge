@@ -1,5 +1,22 @@
 # Proof Forge · 证明工坊
 
+## v3.1 · 从规约搜索循环不变量和整数度量
+
+在仓库根目录运行。首次使用请先按下文安装依赖。无需联网或 API 密钥。
+
+```powershell
+.\.venv\Scripts\python.exe -m proof_forge verify examples/tournament.py --spec examples/tournament_contract.toml --auto
+.\.venv\Scripts\python.exe -m proof_forge verify examples/batches.py --auto
+.\.venv\Scripts\python.exe -m proof_forge verify examples/batches.py --candidates examples/batches_candidates.json
+.\.venv\Scripts\python.exe -m proof_forge verify examples/tournament_bug.py --spec examples/tournament_contract.toml --auto
+```
+
+1. --auto 只使用人工确认的 [contract]。即使规约文件附有完整 [proof]，搜索也会丢弃其中的答案。无循环程序直接用 verify。
+2. 给循环头变量枚举至多 64 个下界、比较、和差关系。用反模型迭代删去初始化或保持性失败的子句。尝试至多 32 个整数度量。若五项义务成立，尝试逐条去掉冗余子句，最后从头独立复核。超时或未知时复核手头的候选。--timeout-ms 是模板筛选的共享预算，域检查、最终验证和反例搜索另计。
+3. --candidates 接收 1 至 32 项的 JSON 数组。每项只含 invariant、rank 两个字符串，按顺序独立检查。全失败时优先展示部分正确性已证、其次终止性已证的一组。每条证明义务独立计时，不能跨候选拼接结论。示例为人工编制，不是在线模型结果。
+4. 两种模式互斥。可加 --save-proof 文件名.toml 另存已证的规约和线索，拒绝覆盖。用普通 verify 加 --spec 读取该文件重新验证。导出物需要验证器复查，不是独立证明证书。--proof-only 关闭原程序重放。
+5. 预期四个结果为 PROVED、UNKNOWN、PROVED、DISPROVED。分批任务需要涉及整除的守恒关系，当前模板未包含它。小规模样例用于功能回归，不能据此估计 AI 收益。
+
 ## v3.0 · 从验证失败到可重放的反例
 
 在项目根目录用同一份淘汰赛规约比较正确和错误实现。首次使用先按下文安装依赖。

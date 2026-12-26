@@ -1,0 +1,3 @@
+[contract]
+requires = "old_n >= 1"
+ensures = "result == old_n - 1"

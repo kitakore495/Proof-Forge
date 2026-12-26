@@ -1,0 +1,193 @@
+"""Bounded Houdini-style inference and independent replay of offline proposals."""
+import json
+import tomllib
+from dataclasses import dataclass, replace
+from itertools import combinations, islice
+from time import monotonic
+
+import z3
+
+from .core import Loop, Report, verify
+from .symbolic import build, formula, read_spec
+
+
+@dataclass(frozen=True)
+class Attempt:
+    invariant: str
+    rank: str
+    text: str
+    model: Loop
+    report: Report
+
+
+def contract_only(text):
+    """Reconstruct only the trusted contract. Never seed search with supplied proof."""
+    sections = tomllib.loads(text)
+    data = read_spec(text, "proof" in sections)["contract"]
+    return "[contract]\n" + "".join(
+        f"{key} = {json.dumps(data[key], ensure_ascii=False)}\n"
+        for key in ("requires", "ensures")
+    )
+
+
+def attempt(fn, contract, invariant, rank, timeout_ms):
+    text = (contract + "\n[proof]\n"
+            + "invariant = " + json.dumps(invariant, ensure_ascii=False) + "\n"
+            + "rank = " + json.dumps(rank, ensure_ascii=False) + "\n")
+    model = build(fn, text)
+    return Attempt(invariant, rank, text, model, verify(model, timeout_ms))
+
+
+def templates(names, old):
+    for x in names:
+        yield f"{x} >= 0"
+        yield f"{x} >= 1"
+        for p in old:
+            for op in ("==", "<=", ">="):
+                yield f"{x} {op} {p}"
+    for x, y in combinations(names, 2):
+        yield f"{x} <= {y}"
+        yield f"{y} <= {x}"
+        for p in old:
+            yield f"{x} + {y} == {p}"
+            yield f"{x} - {y} == {p}"
+            yield f"{y} - {x} == {p}"
+
+
+def ranks(names, old):
+    yield from names
+    for x in names:
+        yield f"-{x}"
+        for y in (*names, *old):
+            if y != x:
+                yield f"{y} - {x}"
+                if y in old:
+                    yield f"{x} - {y}"
+
+
+def eliminate(model, pool, check, log):
+    """Remove every conjunct falsified by a common initialization or step model."""
+    for phase in ("init", "preserve"):
+        removed = 0
+        while pool:
+            formulas = list(pool.values())
+            if phase == "init":
+                assumptions = model.pre
+                values = model.init
+            else:
+                assumptions = z3.And(model.pre, model.guard, *formulas)
+                values = model.step
+            substitutions = tuple(zip(model.state, values, strict=True))
+            targets = {k: z3.substitute(v, *substitutions) for k, v in pool.items()}
+            witness = check(z3.And(assumptions, z3.Not(z3.And(*targets.values()))))
+            if witness is None:
+                break
+            failed = [k for k, v in targets.items()
+                      if z3.is_false(witness.eval(v, model_completion=True))]
+            if not failed:
+                raise RuntimeError("反模型未违反任何候选子句")
+            for k in failed:
+                del pool[k]
+            removed += len(failed)
+        log.append(f"{phase}: 删除 {removed} 条，剩余 {len(pool)} 条")
+
+
+class BudgetStop(Exception):
+    pass
+
+
+def infer(fn, text, timeout_ms=5000):
+    contract = contract_only(text)
+    seed = attempt(fn, contract, "0 == 0", "0", timeout_ms)
+    if seed.report.domain.status != "sat":
+        return seed, ["输入域未确认非空，跳过搜索"]
+    model = seed.model
+    env = {s.decl().name(): s for s in model.inputs + model.state}
+    names = tuple(s.decl().name() for s in model.state)
+    old = tuple(s.decl().name() for s in model.inputs)
+    pool = {s: formula({"invariant": s}, "invariant", env)
+            for s in islice(templates(names, old), 64)}
+    log = [f"模板池：{len(pool)} 条（上限 64）"]
+    deadline = monotonic() + timeout_ms / 1000
+    calls = 0
+
+    def check(bad):
+        nonlocal calls
+        left = int((deadline - monotonic()) * 1000)
+        if left <= 0:
+            raise BudgetStop("timeout")
+        # Branch merges contain If terms outside pure difference logic.
+        solver = z3.Then("simplify", "solve-eqs", "smt").solver()
+        solver.set(timeout=left)
+        solver.add(bad)
+        calls += 1
+        result = solver.check()
+        if result == z3.unknown:
+            raise BudgetStop(solver.reason_unknown())
+        return solver.model() if result == z3.sat else None
+
+    rank = "0"
+    try:
+        eliminate(model, pool, check, log)
+        active = z3.And(model.pre, model.guard, *pool.values())
+        for candidate in islice(ranks(names, old), 32):
+            value = formula({"rank": candidate}, "rank", env)
+            nxt = z3.substitute(value, *zip(model.state, model.step, strict=True))
+            if check(z3.And(active, z3.Or(value < 0, nxt >= value))) is None:
+                rank = candidate
+                break
+        else:
+            log.append("未找到度量，保留 0 供独立检查")
+
+        # Greedily drop a clause only when all five obligations still hold.
+        # This is order-dependent and need not produce a shortest proof.
+        rank_expr = formula({"rank": rank}, "rank", env)
+
+        def sufficient(clauses):
+            invariant = z3.And(*clauses) if clauses else z3.BoolVal(True)
+            trial = replace(model, invariant=invariant, rank=rank_expr)
+            return check(z3.Not(z3.And(*trial.obligations().values()))) is None
+
+        if sufficient(list(pool.values())):
+            before = len(pool)
+            for name in list(pool):
+                if sufficient([v for k, v in pool.items() if k != name]):
+                    del pool[name]
+            log.append(f"复核精简：{before} 条 → {len(pool)} 条")
+    except BudgetStop as exc:
+        log.append(f"搜索中止：{exc}，复核当前候选")
+    log.append(f"模板筛选求解次数：{calls}")
+    # ALWAYS reparse and recheck the entire conjunction and rank from scratch.
+    return attempt(fn, contract, " and ".join(pool) or "0 == 0", rank, timeout_ms), log
+
+
+def offline(fn, text, raw, timeout_ms=5000):
+    contract = contract_only(text)
+    proposals = json.loads(raw)
+    if not isinstance(proposals, list) or not 1 <= len(proposals) <= 32:
+        raise ValueError("需要含 1 至 32 个候选的 JSON 数组")
+    log = []
+    best = None
+    for i, item in enumerate(proposals, 1):
+        if (not isinstance(item, dict) or set(item) != {"invariant", "rank"}
+                or any(not isinstance(v, str) or not 0 < len(v.strip()) <= 2048
+                       for v in item.values())):
+            log.append(f"#{i} 拒绝：只允许 invariant 和 rank 两个非空短字符串")
+            continue
+        try:
+            current = attempt(fn, contract, item["invariant"], item["rank"], timeout_ms)
+        except (ValueError, RecursionError) as exc:
+            log.append(f"#{i} 拒绝：{exc}")
+            continue
+        report = current.report
+        failures = [f"{k}={v.status} {v.detail}" for k, v in report.checks.items()
+                    if v.status != "unsat"]
+        log.append(f"#{i} {report.verdict} " + " | ".join(failures))
+        if report.verdict == "PROVED" or report.domain.status != "sat":
+            return current, log
+        if best is None or (report.partial, report.termination) > (
+                best.report.partial, best.report.termination):
+            best = current
+    if best is None:
+        raise ValueError("没有可检查的候选：" + " | ".join(log))
+    return best, log

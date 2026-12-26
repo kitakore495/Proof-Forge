@@ -1,0 +1,5 @@
+[
+  {"invariant": "n >= 0", "rank": "n"},
+  {"invariant": "n >= 0 and count + (n + 2) // 3 == (old_n + 2) // 3", "rank": "0"},
+  {"invariant": "n >= 0 and count + (n + 2) // 3 == (old_n + 2) // 3", "rank": "n"}
+]

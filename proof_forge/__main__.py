@@ -23,7 +23,13 @@ def verify_file(argv):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--proof-only", action="store_true", help="关闭搜索与原程序重放")
     mode.add_argument("--replay", type=int, nargs="*", help="按形参顺序重放整数输入")
+    search = parser.add_mutually_exclusive_group()
+    search.add_argument("--auto", action="store_true", help="用整数模板合成证明线索")
+    search.add_argument("--candidates", type=Path, help="复核离线 JSON 候选")
+    parser.add_argument("--save-proof", type=Path, help="把已证候选另存为新 TOML 文件")
     args = parser.parse_args(argv)
+    if args.save_proof and not (args.auto or args.candidates):
+        parser.error("--save-proof 需要 --auto 或 --candidates")
     if not 0 < args.timeout_ms <= 2147483647:
         parser.error("超时需为 1 到 2147483647 毫秒")
     if not 0 <= args.bound <= 1000:
@@ -33,8 +39,21 @@ def verify_file(argv):
         source = args.file.read_text(encoding="utf-8-sig")
         contract = spec.read_text(encoding="utf-8-sig")
         fn = parse(source)
-        model = build(fn, contract)
-        report = verify(model, args.timeout_ms)
+        chosen = None
+        if args.auto or args.candidates:
+            from .ir import While
+            from .synthesis import infer, offline
+            if not any(isinstance(s, While) for s in fn.body):
+                raise ValueError("无循环函数无需合成，请直接使用 verify")
+            if args.auto:
+                chosen, log = infer(fn, contract, args.timeout_ms)
+            else:
+                raw = args.candidates.read_text(encoding="utf-8-sig")
+                chosen, log = offline(fn, contract, raw, args.timeout_ms)
+            contract, model, report = chosen.text, chosen.model, chosen.report
+        else:
+            model = build(fn, contract)
+            report = verify(model, args.timeout_ms)
         evidence = None if args.proof_only else diagnose(
             source, contract, fn, model, report, bound=args.bound, timeout_ms=args.timeout_ms,
             inputs=None if args.replay is None else tuple(args.replay))
@@ -42,6 +61,21 @@ def verify_file(argv):
         print(f"INPUT_ERROR | {exc}")
         return 2
     print(f"Proof Forge v{__version__} | {fn.name} | {spec.name}")
+    if chosen is not None:
+        print("模板合成" if args.auto else "离线候选复查", "（忽略原有 proof）")
+        for event in log:
+            print(" ", event)
+        print("本次复核的不变量：", chosen.invariant)
+        print("本次复核的度量：", chosen.rank)
+        if (args.save_proof and report.verdict == "PROVED"
+                and (evidence is None or evidence.status == "MATCH")):
+            try:
+                with args.save_proof.open("x", encoding="utf-8") as output:
+                    output.write(chosen.text)
+            except OSError as exc:
+                print("保存失败：", exc)
+                return 2
+            print("已保存可重新验证的规约与线索：", args.save_proof)
     if args.verbose:
         print(fn.listing())
         if isinstance(model, Loop):

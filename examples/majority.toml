@@ -1,0 +1,4 @@
+[frequency]
+selector = "threshold"
+p = 1
+q = 2

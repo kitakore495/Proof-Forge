@@ -114,7 +114,7 @@ class ExtremumAssignments(ast.NodeTransformer):
         return ast.fix_missing_locations(ast.copy_location(branch, node))
 
 
-def parse_scan(source, kind):
+def scan_function(source):
     tree = ast.parse(source)
     compile(tree, "<scan>", "exec")
     if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
@@ -127,19 +127,27 @@ def parse_scan(source, kind):
             or (args.args[0].annotation and ast.unparse(args.args[0].annotation) != "list[int]")):
         raise ValueError("列表函数只接受一个参数，可标注 list[int]，返回 int")
     arr = args.args[0].arg
-    if len(fn.body) < 3 or not isinstance(fn.body[-2], ast.For) or not isinstance(fn.body[-1], ast.Return):
-        raise ValueError("需要初始化、for 元素 in 列表、末尾 return")
-    loop = fn.body[-2]
-    if (loop.orelse or not isinstance(loop.iter, ast.Name) or loop.iter.id != arr
-            or not isinstance(loop.target, ast.Name) or loop.target.id == arr):
-        raise ValueError("只支持只读列表的顺序遍历")
-    item = loop.target.id
+    if not isinstance(fn.body[-1], ast.Return) or fn.body[-1].value is None:
+        raise ValueError("需要在函数末尾返回整数")
     if any(isinstance(n, ast.Name) and n.id == arr and isinstance(n.ctx, ast.Store)
            for n in ast.walk(fn)):
         raise ValueError("不能覆盖输入列表")
+    return fn, arr
+
+
+def loop_item(loop, arr):
+    if (loop.orelse or not isinstance(loop.iter, ast.Name) or loop.iter.id != arr
+            or not isinstance(loop.target, ast.Name) or loop.target.id == arr):
+        raise ValueError("只支持只读列表的顺序遍历")
+    return loop.target.id
+
+
+def prefix(fn, arr, index, allow_empty):
+    loop = fn.body[index]
+    item = loop_item(loop, arr)
     initial = {}
     setup = []
-    for stmt in fn.body[:-2]:
+    for stmt in fn.body[:index]:
         if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
                 and isinstance(stmt.targets[0], ast.Tuple) and isinstance(stmt.value, ast.Tuple)):
             lhs, rhs = stmt.targets[0].elts, stmt.value.elts
@@ -158,7 +166,7 @@ def parse_scan(source, kind):
         if (isinstance(value, ast.Subscript) and isinstance(value.value, ast.Name)
                 and value.value.id == arr and isinstance(value.slice, ast.Constant)
                 and type(value.slice.value) is int and value.slice.value == 0):
-            if kind in EMPTY:
+            if allow_empty:
                 raise ValueError("允许空列表时不能读取首元素")
             expr = None
         else:
@@ -170,8 +178,14 @@ def parse_scan(source, kind):
     if bound_names.isdisjoint({"min", "max"}):
         ExtremumAssignments().visit(loop)
     body, _ = block(loop.body, set(initial) | {item})
-    if not fn.body[-1].value:
-        raise ValueError("需要返回整数")
+    return initial, item, body
+
+
+def parse_scan(source, kind):
+    fn, arr = scan_function(source)
+    if len(fn.body) < 3 or not isinstance(fn.body[-2], ast.For):
+        raise ValueError("需要初始化、for 元素 in 列表、末尾 return")
+    initial, item, body = prefix(fn, arr, -2, kind in EMPTY)
     result = integer(fn.body[-1].value, set(initial))
     return fn.name, arr, initial, item, body, result
 

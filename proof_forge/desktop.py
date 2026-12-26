@@ -271,7 +271,7 @@ class Window:
                         self.brief += "\n已用本机保存的模型建议重新检查，没有联网。"
                     self.show(self.brief)
                     self.detail.configure(text="证明详情", state="normal")
-                    if result["status"] == "UNKNOWN" and not args[-1]:
+                    if result["status"] == "UNKNOWN" and not args[-1] and not self.ready[1].startswith("[frequency]"):
                         label = "离线复核 AI 线索" if fields == self.cached_demo else "尝试 AI 线索"
                         self.assist.configure(text=label, state="normal")
                 else:

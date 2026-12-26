@@ -1,3 +1,3 @@
-"""Proof Forge: deductive verification of hand-modeled integer loops."""
+"""Proof Forge: Python subset frontend and integer loop verification."""
 
-__version__ = "1.0"
+__version__ = "1.1"

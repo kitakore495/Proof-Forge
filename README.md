@@ -1,8 +1,30 @@
 # Proof Forge · 证明工坊
 
-**v1.0** 用 Z3 检查手写整数循环模型。演示题为力扣 1688「比赛中的配对次数」。验证核心不依赖题号，测试中另有固定容量分批计数模型。本版不读取 Python 源码，不调用 AI，也不判定真实程序错误。
+**v1.1** 增加 Python 子集前端。读取文件后展示带行号的结构化中间表示（IR），可选用具体输入执行。下面的命令在项目根目录运行，首次安装见后文。
 
-## 本机运行（PowerShell，Python 3.12）
+```powershell
+.\.venv\Scripts\python.exe -m proof_forge inspect examples/tournament.py --run 7
+.\.venv\Scripts\python.exe -m proof_forge inspect examples/round_up.py --run -5 1
+.\.venv\Scripts\python.exe -m proof_forge inspect examples/tournament.py --run 7 --max-iterations 2
+```
+
+依次得到 6、−1 和 UNKNOWN。不带 --run 时只显示 IR。循环上限默认 10000 轮，达到上限时若仍需继续则退出码为 1。输入错误为 2，正常查看或执行为 0。单次返回值不能证明所有输入正确。
+
+### 支持范围
+
+- UTF-8 文件，仅一个普通函数。参数为整数，可写 int 注解。函数最后一条语句返回整数。
+- 单变量赋值和增强赋值，整数加减、常量乘法、正整数常量整除和取模。条件为单次整数比较及 and/or/not 组合。
+- if/elif/else，至多一个函数顶层 while。分支合并时只保留两侧都已定义的变量。循环体可能一次都不执行。
+- 暂不接收类、调用、导入、容器、布尔值作为整数、链式比较、提前返回、嵌套循环与 while-else。先把力扣包装拆成独立函数。
+- frontend.py 检查 AST 并转换，ir.py 定义结构，interpreter.py 按顺序执行，inspect_cli.py 展示结果。命令不会导入或执行源文件，仅在测试中调用仓库自带的可信参考函数。循环轮数限制不能替代内存、时间等资源隔离。
+- tests/test_frontend.py 覆盖 897 组 Python 与 IR 返回值对照。有限样本不能证明转换始终可靠。
+
+### 手写模型验证（保留 v1.0 功能）
+
+
+用 Z3 检查手写整数循环模型。演示题为力扣 1688「比赛中的配对次数」。验证核心不依赖题号，测试中另有固定容量分批计数模型。此验证入口不读取 Python 源码，不调用 AI，也不判定真实程序错误。
+
+## 本机运行（PowerShell，Python 3.12 / 3.13）
 
 ```powershell
 python -m venv .venv

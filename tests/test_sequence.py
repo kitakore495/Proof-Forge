@@ -60,7 +60,7 @@ class SequenceTests(unittest.TestCase):
 
     def test_limited_search(self):
         self.assertEqual("UNKNOWN", run_scan(BUG, bound=2)["status"])
-        self.assertEqual("UNKNOWN", run_scan(SUM.replace("s += x", "s -= x").replace("return s", "return -s"), "sum", 5)["status"])
+        self.assertEqual("PROVED", run_scan(SUM.replace("s += x", "s -= x").replace("return s", "return -s"), "sum", 5)["status"])
 
     def test_empty_counterexample(self):
         self.assertEqual([[]], run_scan(SUM.replace("s = 0", "s = 1"), "sum")["evidence"]["inputs"])

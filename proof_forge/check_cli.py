@@ -38,10 +38,9 @@ def worker():
         job = json.load(sys.stdin.buffer)
         if "sequence" in tomllib.loads(job["spec"]):
             from .sequence import analyze_scan
-            if job["deepseek"] or job["candidates"] is not None:
-                raise ValueError("列表模式只支持离线前缀归纳")
             bound = 8 if job["bound"] is None else job["bound"]
-            result = analyze_scan(job["source"], job["spec"], bound)
+            result = analyze_scan(job["source"], job["spec"], bound, deepseek=job["deepseek"],
+                                  candidates=job["candidates"])
         else:
             result = analyze(**job, progress=send)
     except (ValueError, SyntaxError, RecursionError) as exc:
@@ -105,19 +104,16 @@ def explain(data):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，有限列表每轮消耗一个元素。")
         if status == "PROVED":
-            roles = {"profit": ("历史最低价", "历史最大利润"), "sum": ("前缀和",),
-                     "nonempty": ("最大非空后缀和", "历史最大非空段和"),
-                     "maximum": ("前缀最大值",), "segment": ("最大后缀和", "历史最大段和")}
-            from .sequence import GAPS
-            for key, gap in GAPS.items():
-                roles[key] = tuple(f"去掉末尾 {i} 项时的最优值" for i in range(gap, 0, -1)) + ("当前最优值",)
-            lines.append("前缀不变量  " + "，".join(
-                f"{k} = {v}" for k, v in zip(data["mapping"], roles[data["sequence"]])))
+            methods = {"direct": "变量匹配", "affine": "仿射关系", "projection": "返回表达式",
+                       "deepseek": "DeepSeek 提议", "offline": "离线关系", "supplied": "已保存关系"}
+            lines.append("证明线索  " + methods[data["method"]])
+            lines.append("前缀不变量  " + "，".join(data["relations"]))
+            lines.append("统计量  " + "，".join(f"{k} = {v}" for k, v in data["roles"].items()))
             lines.append("初始、保持、返回均已证。任意合法长度下等价于目标递推。")
         else:
             lines.append(f"未证明状态对应关系，反例搜索长度上限 {data['search_limit']}。")
             if data.get("search_inconclusive") or any(
-                    s["status"] not in ("sat", "unsat") for s in data["steps"]):
+                    s["status"] in ("unknown", "timeout") for s in data["steps"]):
                 lines.append("部分求解未完成。")
     elif selected:
         method = " + ".join(LABELS.get(k, k) for k in selected["method"].split("+"))
@@ -152,6 +148,8 @@ def explain(data):
         if step["status"] in ("INVALID", "NO_KEY", "CONFIG_ERROR", "PROVIDER_ERROR"):
             reason = step.get("reason", "")
             lines.append(f"{step['method']}  {step['status']} {reason}，外部候选不可用。")
+    if data.get("proposal_error"):
+        lines.append(data["proposal_error"])
     if data.get("api_calls"):
         lines.append("DeepSeek 请求 1 次，token 用量 " +
                      str((data.get("usage") or {}).get("total_tokens", "未返回")))
@@ -194,7 +192,7 @@ def main(argv):
         if args.save_proof and data["status"] == "PROVED":
             with args.save_proof.open("x", encoding="utf8") as out:
                 out.write(data["proof"])
-            print(("列表目标（用 check 重新归纳）  " if data.get("sequence") else "证明线索  ") + str(args.save_proof))
+            print(("列表规约（用 check 重新归纳）  " if data.get("sequence") else "证明线索  ") + str(args.save_proof))
         return CODES[data["status"]]
     except (ValueError, OSError) as exc:
         print("INPUT_ERROR |", exc)

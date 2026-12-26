@@ -1,11 +1,13 @@
 """Induction over prefixes of finite integer lists. No unfolding bound on proofs."""
 import ast
+import json
 import subprocess
 import tomllib
 from itertools import permutations
 
 import z3
 
+from . import relations
 from .core import query
 from .counterexample import _native
 from .frontend import block, integer
@@ -174,10 +176,10 @@ def parse_scan(source, kind):
     return fn.name, arr, initial, item, body, result
 
 
-def analyze_scan(source, spec, bound):
+def analyze_scan(source, spec, bound, *, mode="full", deepseek=False, candidates=None):
     data = tomllib.loads(spec)
-    if set(data) != {"sequence"} or not isinstance(data["sequence"], dict) or set(data["sequence"]) != {"goal"}:
-        raise ValueError("列表规约只允许 [sequence] 下的 goal")
+    if set(data) != {"sequence"} or not isinstance(data["sequence"], dict) or set(data["sequence"]) not in ({"goal"}, {"goal", "relations"}):
+        raise ValueError("列表规约需要 goal，可附加 relations")
     kind = data["sequence"]["goal"]
     if not isinstance(kind, str) or kind not in GOALS:
         raise ValueError("未知列表目标")
@@ -203,18 +205,31 @@ def analyze_scan(source, spec, bound):
     after, next_ref = step(variables, refs, x)
     info = dict(function=name, parameters=[arr], contract={"ensures": GOALS[kind]},
                 sequence=kind, steps=[], api_calls=0, status="UNKNOWN", bound=bound)
-    for keys in permutations(initial, len(refs)):
+    aliases = relations.labels(kind, initial)
+    names = (*initial, *aliases)
+    info["roles"] = aliases
+
+    def domain(ref):
+        facts = []
+        if kind in GAPS:
+            facts.append(ref[0] >= 0)
+            facts.extend(a <= b for a, b in zip(ref, ref[1:]))
+        if kind == "segment":
+            facts.append(ref[0] >= 0)
+        if kind in ("profit", "segment"):
+            facts.append(ref[-1] >= 0)
+        return z3.And(*facts)
+
+    def attempt(method, rules, keys=None):
+        try:
+            parsed = relations.parse_rules(rules, set(names))
+        except (ValueError, SyntaxError, RecursionError):
+            info["steps"].append(dict(method=method, status="INVALID", reason="关系格式不支持"))
+            return False
+
         def relation(env, ref):
-            facts = [env[k] == v for k, v in zip(keys, ref)]
-            # Strengthening is checked in both base and induction obligations.
-            if kind in GAPS:
-                facts.append(ref[0] >= 0)
-                facts.extend(a <= b for a, b in zip(ref, ref[1:]))
-            if kind == "segment":
-                facts.append(ref[0] >= 0)
-            if kind in ("profit", "segment"):
-                facts.append(ref[-1] >= 0)
-            return z3.And(*facts)
+            return z3.And(domain(ref), relations.holds(parsed, env, aliases, ref))
+
         hyp = relation(variables, refs)
         checks = {}
         for label, bad in (("init", z3.Not(relation(base, initial_ref))),
@@ -223,12 +238,39 @@ def analyze_scan(source, spec, bound):
             checks[label] = query(bad, 1000).status
             if checks[label] != "unsat":
                 break
-        info["steps"].append(dict(mapping=keys, checks=checks, status=checks[label]))
-        if len(checks) == 3 and all(v == "unsat" for v in checks.values()):
-            info.update(status="PROVED", mapping=keys, proof=spec)
+        info["steps"].append(dict(method=method, mapping=keys, relations=rules,
+                                  checks=checks, status=checks[label]))
+        if len(checks) != 3 or checks[label] != "unsat":
+            return False
+        proof = f'[sequence]\ngoal = "{kind}"\n'
+        if keys is None:
+            proof += "relations = " + json.dumps(rules, ensure_ascii=False) + "\n"
+        info.update(status="PROVED", mapping=keys, method=method, relations=rules, proof=proof)
+        return True
+
+    if "relations" in data["sequence"]:
+        rules = data["sequence"]["relations"]
+        relations.parse_rules(rules, set(names))
+        if attempt("supplied", rules):
+            return info
+    for keys in permutations(initial, len(refs)):
+        if attempt("direct", [f"{k} == {r}" for k, r in zip(keys, aliases)], keys):
             return info
         if len(info["steps"]) >= 32:
             break
+    if mode in ("affine", "full"):
+        try:
+            rules = relations.infer((*base.values(), *initial_ref), (*variables.values(), *refs),
+                                    (*after.values(), *next_ref), domain(refs), names)
+            if rules and attempt("affine", rules):
+                return info
+        except TimeoutError:
+            info["steps"].append(dict(method="affine", status="timeout"))
+    if mode == "full":
+        expr = ast.unparse(ast.parse(source).body[0].body[-1].value)
+        for rules in relations.projections(expr, initial, aliases):
+            if attempt("projection", rules):
+                return info
 
     # Only refutation is bounded. Check any witness against two concrete executions.
     limit = min(bound, 8)
@@ -261,4 +303,13 @@ def analyze_scan(source, spec, bound):
                                                       actual=actual, expected=goal, depth=n))
         return info
     info["search_limit"] = limit
+    if candidates is not None:
+        obj = json.loads(candidates)
+        if not isinstance(obj, dict) or set(obj) != {"relations"}:
+            raise ValueError("列表候选需要 relations 数组")
+        attempt("offline", obj["relations"])
+    elif deepseek:
+        rules = relations.propose(source, GOALS[kind], initial, aliases, info)
+        if rules is not None:
+            attempt("deepseek", rules)
     return info

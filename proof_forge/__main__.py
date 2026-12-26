@@ -144,13 +144,16 @@ def verify_file(argv):
 def main():
     if not sys.stdout.isatty():
         sys.stdout.reconfigure(encoding='utf-8')
+    if sys.argv[1:2] == ["compare"]:
+        from .crosscheck import main as compare_main
+        return compare_main(sys.argv[2:])
     if sys.argv[1:2] == ["verify"]:
         return verify_file(sys.argv[2:])
     if sys.argv[1:2] == ["inspect"]:
         from .inspect_cli import inspect
         return inspect(sys.argv[2:])
     parser = argparse.ArgumentParser(description="Proof Forge | 力扣 1688 手写整数模型",
-                                     epilog="源码验证：verify --help | 查看 IR：inspect --help")
+                                     epilog="交叉验证：compare --help | 源码验证：verify --help | 查看 IR：inspect --help")
     parser.add_argument("--case", choices=["correct", "weak", "flat", "empty"], default="correct")
     parser.add_argument("--timeout-ms", type=int, default=5000, help="每项独立的超时上限")
     parser.add_argument("--verbose", action="store_true", help="显示待证公式")

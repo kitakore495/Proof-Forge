@@ -1,0 +1,7 @@
+[contract]
+requires = "not (old_left < 0)"
+ensures = "result - old_right == old_left"
+
+[proof]
+invariant = "left >= 0 and right - old_right == old_left - left"
+rank = "left"

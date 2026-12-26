@@ -1,5 +1,24 @@
 # Proof Forge · 证明工坊
 
+## v3.4 · 同一程序的两份规约，交叉复核证明线索
+
+在项目根目录运行。首次使用按下文安装依赖。下面以 A 表示公式规约，B 表示业务不等式。
+
+```powershell
+.\.venv\Scripts\python.exe -m proof_forge compare examples/batches.py examples/batches.toml examples/batches_bounds.toml --mode lift --json matrix.json --save-b checked.toml
+.\.venv\Scripts\python.exe -m proof_forge verify examples/batches.py --spec checked.toml --proof-only
+.\.venv\Scripts\python.exe -m experiments.cross_contracts
+```
+
+compare 要求单循环。它先检查输入域等价且非空，再对任意合法输入和任意整数 result 检查两个目标的异或是否无解。若发现差异，会给出区分两个契约的赋值。这不代表程序实际会返回该值。
+
+两行分别使用 A、B 提供或生成的线索，每行固定不变量与度量，在两列分别从头验证。base、lift、recover 沿用三种离线搜索并忽略文件中的 proof。supplied 使用文件中已有的 proof，可用于复核外部生成的线索。--timeout-ms 默认 5000，按原有每次求解和筛选规则计时，不是整个实验的总时限。
+
+- BOTH_TRANSFER 表示两行都跨列通过。HINT_GAP 表示只有一行跨列通过。NEITHER_PROVES 表示两行都未能完成证明。三种情况比较均成功，退出码为 0，不能仅凭退出码推断程序正确。
+- 输入域或目标不同、空前提、同一行出现 sat/unsat 冲突、文件错误会返回 2。等价检查或复核有超时或未知时返回 1。搜索预算耗尽另见 JSON 中 hints 的 log。不能从单次运行推断确定性性能差异。
+- --json 输出逐格义务、线索、求解状态与单次耗时。--save-b 只在 A 的线索能通过 B 时，将其配上 B 的原始要求，独立复核后另存。若要反向迁移，交换两个参数。输出均拒绝覆盖。此命令不调用模型，不运行原始函数。
+- 对照脚本输出 JSON Lines。5 个开发案例 × 4 种线索来源 × 4 个格子。每个格子检查整套证明义务，格子之间不是独立题目。对照变更前请保留未调试过的题目用于后续测试。
+
 ## v3.3 · 终止性证明失败时，修订度量还是补充不变量？
 
 在项目根目录执行，首次使用请先按下文安装依赖。

@@ -71,6 +71,8 @@ class Loop:
 class Check:
     status: str
     detail: str = ""
+    assignment: dict[str, int] | None = None
+    reused_from: int | None = None
 
 
 def query(formula: z3.BoolRef, timeout_ms: int) -> Check:
@@ -83,9 +85,10 @@ def query(formula: z3.BoolRef, timeout_ms: int) -> Check:
         return Check("timeout" if "timeout" in reason.lower() else "unknown", reason)
     if result == z3.sat:
         model = solver.model()
-        values = [f"{v}={model.eval(v, model_completion=True)}"
-                  for v in sorted(get_vars(formula), key=str)]
-        return Check("sat", ", ".join(values))
+        variables = sorted(get_vars(formula), key=str)
+        values = {v.decl().name(): model.eval(v, model_completion=True).as_long()
+                  for v in variables}
+        return Check("sat", ", ".join(f"{k}={v}" for k, v in values.items()), values)
     return Check("unsat")
 
 
@@ -121,7 +124,7 @@ class Report:
 
 
 def verify(loop: Loop | Direct, timeout_ms: int = 5000,
-           solve: Callable[[z3.BoolRef, int], Check] = query) -> Report:
+           solve: Callable[[z3.BoolRef, int], Check] = query, *, vc_solver=None) -> Report:
     if timeout_ms <= 0:
         raise ValueError("timeout_ms must be positive")
     obligations = loop.obligations()
@@ -129,5 +132,6 @@ def verify(loop: Loop | Direct, timeout_ms: int = 5000,
     if domain.status != "sat":
         return Report(domain, {})
     # Free symbols give an existential search for a violation of each VC.
-    checks = {key: solve(z3.Not(vc), timeout_ms) for key, vc in obligations.items()}
+    check = vc_solver or solve
+    checks = {key: check(z3.Not(vc), timeout_ms) for key, vc in obligations.items()}
     return Report(domain, checks)

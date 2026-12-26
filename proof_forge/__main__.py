@@ -1,5 +1,7 @@
 """Inspect IR, verify source with a contract, or run the original demonstration."""
 import argparse
+import json
+from dataclasses import asdict
 import sys
 from pathlib import Path
 
@@ -10,6 +12,7 @@ from .tournament import tournament
 
 def verify_file(argv):
     from .counterexample import diagnose
+    from .feedback import Session, describe
     from .frontend import parse
     from .symbolic import build
     from .core import Loop
@@ -27,7 +30,17 @@ def verify_file(argv):
     search.add_argument("--auto", action="store_true", help="用整数模板合成证明线索")
     search.add_argument("--candidates", type=Path, help="复核离线 JSON 候选")
     parser.add_argument("--save-proof", type=Path, help="把已证候选另存为新 TOML 文件")
+    extension = parser.add_mutually_exclusive_group()
+    extension.add_argument("--lift-div", action="store_true", help="从目标整除式猜测剩余工作量")
+    extension.add_argument("--recover-div", action="store_true", help="验证等价整除表达式并生成候选")
+    parser.add_argument("--reuse-failures", action="store_true", help="在本批候选内复用局部反模型")
+    parser.add_argument("--feedback", type=Path, help="另存结构化检查反馈 JSON")
     args = parser.parse_args(argv)
+    if (args.lift_div or args.recover_div) and not args.auto:
+        parser.error("整除扩展需要 --auto")
+    if args.reuse_failures and not args.candidates:
+        parser.error("--reuse-failures 需要 --candidates")
+    session = Session(reuse=args.reuse_failures)
     if args.save_proof and not (args.auto or args.candidates):
         parser.error("--save-proof 需要 --auto 或 --candidates")
     if not 0 < args.timeout_ms <= 2147483647:
@@ -46,10 +59,11 @@ def verify_file(argv):
             if not any(isinstance(s, While) for s in fn.body):
                 raise ValueError("无循环函数无需合成，请直接使用 verify")
             if args.auto:
-                chosen, log = infer(fn, contract, args.timeout_ms)
+                chosen, log = infer(fn, contract, args.timeout_ms, lift=args.lift_div,
+                                    recover_div=args.recover_div)
             else:
                 raw = args.candidates.read_text(encoding="utf-8-sig")
-                chosen, log = offline(fn, contract, raw, args.timeout_ms)
+                chosen, log = offline(fn, contract, raw, args.timeout_ms, session=session)
             contract, model, report = chosen.text, chosen.model, chosen.report
         else:
             model = build(fn, contract)
@@ -61,6 +75,24 @@ def verify_file(argv):
         print(f"INPUT_ERROR | {exc}")
         return 2
     print(f"Proof Forge v{__version__} | {fn.name} | {spec.name}")
+    if args.candidates:
+        print(f"候选验证义务：实际求解 {session.calls} 次，局部反模型命中 {session.hits} 次")
+    if args.feedback:
+        payload = {
+            "function": fn.name, "version": __version__,
+            "proof_verdict": report.verdict, "domain": asdict(report.domain),
+            "selected_failures": describe(model, report),
+            "diagnosis": asdict(evidence) if evidence else None,
+            "offline_rounds": session.rounds,
+            "offline_vc_queries": session.calls, "offline_vc_hits": session.hits,
+        }
+        try:
+            with args.feedback.open("x", encoding="utf-8") as output:
+                json.dump(payload, output, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            print("反馈保存失败：", exc)
+            return 2
+        print("已保存结构化反馈：", args.feedback)
     if chosen is not None:
         print("模板合成" if args.auto else "离线候选复查", "（忽略原有 proof）")
         for event in log:

@@ -1,5 +1,26 @@
 # Proof Forge · 证明工坊
 
+## v3.2 · 规约写法对照与结构化反馈
+
+下面三条命令都用相同的分批函数与不等式规约。
+
+```powershell
+.\.venv\Scripts\python.exe -m proof_forge verify examples/batches.py --spec examples/batches_bounds.toml --auto
+.\.venv\Scripts\python.exe -m proof_forge verify examples/batches.py --spec examples/batches_bounds.toml --auto --lift-div
+.\.venv\Scripts\python.exe -m proof_forge verify examples/batches.py --spec examples/batches_bounds.toml --auto --recover-div
+.\.venv\Scripts\python.exe -m experiments.contract_forms
+```
+
+- 基线沿用 v3.1。--lift-div 从目标提取只有一个原始输入的整除子式 f，枚举“已完成量 + f(剩余量) = f(原始输入)”。没有整除子式时不会生成这类猜想。
+- --recover-div 从程序里至多 4 个大于 1 的常量和至多 4 个输入猜测向上或向下整除。仅当前置条件与新旧要求异或的合取不可满足时，才用该表达式生成提示。最终验证及导出仍使用原始要求。没有找到时回退到直接提取。两种扩展互斥，扩展占用原有 64 个候选槽位中的至多 16 个。等价检查计入筛选预算。
+- experiments.contract_forms 对 5 个容量、2 种经过等价检查的目标、3 种策略做 30 次验证。筛选调用数不含初始与最终独立验证。它是同一算法的参数实验，不是跨题基准。
+
+```powershell
+.\.venv\Scripts\python.exe -m proof_forge verify examples/batches.py --candidates examples/batches_retries.json --reuse-failures --feedback feedback.json
+```
+
+--feedback 只写入新文件。proof_verdict 是证明阶段的结论。diagnosis 单列后续重放证据。offline_rounds 记录通过语法检查的候选及局部失败，before 和 after 指验证条件中的状态，可能不可达。--reuse-failures 仅在同一次离线复核中使用，旧赋值必须满足新义务的完整否定才能跳过求解。任何成功证明仍要逐项通过 Z3。offline_vc_queries 和 offline_vc_hits 只统计候选的证明义务，不含前置条件检查和反例搜索。示例候选为人工构造。
+
 ## v3.1 · 从规约搜索循环不变量和整数度量
 
 在仓库根目录运行。首次使用请先按下文安装依赖。无需联网或 API 密钥。

@@ -1,4 +1,5 @@
 """Bounded Houdini-style inference and independent replay of offline proposals."""
+import ast
 import json
 import tomllib
 from dataclasses import dataclass, replace
@@ -9,6 +10,8 @@ import z3
 
 from .core import Loop, Report, verify
 from .symbolic import build, formula, read_spec
+from .feedback import Session
+from .ir import Assign, Branch, While
 
 
 @dataclass(frozen=True)
@@ -30,12 +33,13 @@ def contract_only(text):
     )
 
 
-def attempt(fn, contract, invariant, rank, timeout_ms):
+def attempt(fn, contract, invariant, rank, timeout_ms, *, session=None):
     text = (contract + "\n[proof]\n"
             + "invariant = " + json.dumps(invariant, ensure_ascii=False) + "\n"
             + "rank = " + json.dumps(rank, ensure_ascii=False) + "\n")
     model = build(fn, text)
-    return Attempt(invariant, rank, text, model, verify(model, timeout_ms))
+    report = verify(model, timeout_ms, vc_solver=session.solve if session else None)
+    return Attempt(invariant, rank, text, model, report)
 
 
 def templates(names, old):
@@ -52,6 +56,62 @@ def templates(names, old):
             yield f"{x} + {y} == {p}"
             yield f"{x} - {y} == {p}"
             yield f"{y} - {x} == {p}"
+
+
+def remaining_work(contract, names, old):
+    """Lift a unary quotient f(input) into done + f(remaining) == f(input)."""
+    target = tomllib.loads(contract)["contract"]["ensures"]
+    root = ast.parse(target.strip(), mode="eval").body
+    for expr in ast.walk(root):
+        if not isinstance(expr, ast.BinOp) or not isinstance(expr.op, ast.FloorDiv):
+            continue
+        refs = {n.id for n in ast.walk(expr) if isinstance(n, ast.Name)}
+        if len(refs) != 1 or not refs.issubset(old):
+            continue
+        for remaining in names:
+            # Replace the sole referenced input structurally, never by substring.
+            copy = ast.parse(ast.unparse(expr), mode="eval").body
+            for node in ast.walk(copy):
+                if isinstance(node, ast.Name):
+                    node.id = remaining
+            for done in names:
+                if done != remaining:
+                    yield f"{done} + ({ast.unparse(copy)}) == ({ast.unparse(expr)})"
+
+
+def constants(block):
+    def visit(expr):
+        if expr.op == "int" and expr.value > 1:
+            yield expr.value
+        for child in expr.args:
+            yield from visit(child)
+
+    for stmt in block:
+        if isinstance(stmt, Assign):
+            yield from visit(stmt.value)
+        elif isinstance(stmt, Branch):
+            yield from visit(stmt.condition)
+            yield from constants(stmt.yes)
+            yield from constants(stmt.no)
+        elif isinstance(stmt, While):
+            yield from visit(stmt.condition)
+            yield from constants(stmt.body)
+
+
+def recover(fn, contract, model, check):
+    """Only use a guessed quotient after proving equivalence for all results."""
+    old = {s.decl().name(): s for s in model.inputs}
+    env = {**old, "result": z3.Int("result")}
+    original = tomllib.loads(contract)["contract"]
+    goal = formula(original, "ensures", env)
+    for divisor in islice(dict.fromkeys(constants(fn.body)), 4):
+        for name in islice(old, 4):
+            for bias in (divisor - 1, 0):
+                text = f"result == ({name} + {bias}) // {divisor}"
+                guess = formula({"ensures": text}, "ensures", env)
+                if check(z3.And(model.pre, z3.Xor(goal, guess))) is None:
+                    return text
+    return None
 
 
 def ranks(names, old):
@@ -96,7 +156,7 @@ class BudgetStop(Exception):
     pass
 
 
-def infer(fn, text, timeout_ms=5000):
+def infer(fn, text, timeout_ms=5000, *, lift=False, recover_div=False):
     contract = contract_only(text)
     seed = attempt(fn, contract, "0 == 0", "0", timeout_ms)
     if seed.report.domain.status != "sat":
@@ -105,9 +165,7 @@ def infer(fn, text, timeout_ms=5000):
     env = {s.decl().name(): s for s in model.inputs + model.state}
     names = tuple(s.decl().name() for s in model.state)
     old = tuple(s.decl().name() for s in model.inputs)
-    pool = {s: formula({"invariant": s}, "invariant", env)
-            for s in islice(templates(names, old), 64)}
-    log = [f"模板池：{len(pool)} 条（上限 64）"]
+    log = []
     deadline = monotonic() + timeout_ms / 1000
     calls = 0
 
@@ -127,7 +185,22 @@ def infer(fn, text, timeout_ms=5000):
         return solver.model() if result == z3.sat else None
 
     rank = "0"
+    pool = {}
     try:
+        hints = contract
+        if recover_div:
+            equivalent = recover(fn, contract, model, check)
+            if equivalent:
+                log.append(f"已证等价（只用于猜测）：{equivalent}")
+                hints = '[contract]\nensures = ' + json.dumps(equivalent)
+            else:
+                log.append("未恢复等价整除式，沿用原规约生成候选")
+        extras = []
+        if lift or recover_div:
+            extras = list(dict.fromkeys(islice(remaining_work(hints, names, old), 16)))
+        base = list(islice(templates(names, old), 64 - len(extras)))
+        pool = {s: formula({"invariant": s}, "invariant", env) for s in base + extras}
+        log.append(f"模板池：{len(pool)} 条（上限 64，整除扩展 {len(extras)} 条）")
         eliminate(model, pool, check, log)
         active = z3.And(model.pre, model.guard, *pool.values())
         for candidate in islice(ranks(names, old), 32):
@@ -161,7 +234,10 @@ def infer(fn, text, timeout_ms=5000):
     return attempt(fn, contract, " and ".join(pool) or "0 == 0", rank, timeout_ms), log
 
 
-def offline(fn, text, raw, timeout_ms=5000):
+def offline(fn, text, raw, timeout_ms=5000, *, session=None):
+    session = session if session is not None else Session()
+    if session.rounds or session.samples:
+        raise ValueError("每次候选搜索需要独立会话")
     contract = contract_only(text)
     proposals = json.loads(raw)
     if not isinstance(proposals, list) or not 1 <= len(proposals) <= 32:
@@ -175,10 +251,12 @@ def offline(fn, text, raw, timeout_ms=5000):
             log.append(f"#{i} 拒绝：只允许 invariant 和 rank 两个非空短字符串")
             continue
         try:
-            current = attempt(fn, contract, item["invariant"], item["rank"], timeout_ms)
+            current = attempt(fn, contract, item["invariant"], item["rank"], timeout_ms,
+                              session=session)
         except (ValueError, RecursionError) as exc:
             log.append(f"#{i} 拒绝：{exc}")
             continue
+        session.record(i, current)
         report = current.report
         failures = [f"{k}={v.status} {v.detail}" for k, v in report.checks.items()
                     if v.status != "unsat"]

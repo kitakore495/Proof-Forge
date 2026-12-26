@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tomllib
 from time import monotonic
 
 import z3
@@ -35,7 +36,14 @@ def worker():
 
     try:
         job = json.load(sys.stdin.buffer)
-        result = analyze(**job, progress=send)
+        if "sequence" in tomllib.loads(job["spec"]):
+            from .sequence import analyze_scan
+            if job["deepseek"] or job["candidates"] is not None:
+                raise ValueError("列表模式只支持离线前缀归纳")
+            bound = 8 if job["bound"] is None else job["bound"]
+            result = analyze_scan(job["source"], job["spec"], bound)
+        else:
+            result = analyze(**job, progress=send)
     except (ValueError, SyntaxError, RecursionError) as exc:
         result = dict(status="INPUT_ERROR", reason=str(exc))
     except z3.Z3Exception:
@@ -93,6 +101,21 @@ def explain(data):
             lines.append(f"规约期望 {evidence['expected']}，执行循环 {evidence['depth']} 轮。")
     elif status == "CHECK_ERROR" and evidence:
         lines.append("重放异常，停止判断。 " + evidence["status"] + " " + evidence["detail"])
+    elif data.get("sequence") and status in ("PROVED", "UNKNOWN"):
+        lines.append(data["contract"]["ensures"])
+        lines.append("终止已证，有限列表每轮消耗一个元素。")
+        if status == "PROVED":
+            roles = {"profit": ("历史最低价", "历史最大利润"), "sum": ("前缀和",),
+                     "nonempty": ("最大非空后缀和", "历史最大非空段和"),
+                     "maximum": ("前缀最大值",), "segment": ("最大后缀和", "历史最大段和")}
+            lines.append("前缀不变量  " + "，".join(
+                f"{k} = {v}" for k, v in zip(data["mapping"], roles[data["sequence"]])))
+            lines.append("初始、保持、返回均已证。任意合法长度下等价于目标递推。")
+        else:
+            lines.append(f"未证明状态对应关系，反例搜索长度上限 {data['search_limit']}。")
+            if data.get("search_inconclusive") or any(
+                    s["status"] not in ("sat", "unsat") for s in data["steps"]):
+                lines.append("部分求解未完成。")
     elif selected:
         method = " + ".join(LABELS.get(k, k) for k in selected["method"].split("+"))
         lines.append("采用线索  " + method)
@@ -134,7 +157,7 @@ def explain(data):
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="python -m proof_forge check",
-                                     description="一键验证整数函数，默认离线。")
+                                     description="一键验证整数函数或列表扫描，默认离线。")
     parser.add_argument("file", type=Path)
     parser.add_argument("--spec", type=Path, help="默认同名 .toml")
     parser.add_argument("--bound", type=int, default=None, help="显式指定固定搜索上限，关闭自动边界探测")
@@ -154,7 +177,7 @@ def main(argv):
             raise ValueError("输出路径必须不同，且不能覆盖已有文件")
         spec = args.spec or args.file.with_suffix(".toml")
         if not spec.is_file():
-            raise ValueError(f"找不到 {spec}。请提供同名 TOML 或 --spec，参考 examples/halve.toml。")
+            raise ValueError(f"找不到 {spec}。请提供同名 TOML 或 --spec，也可以先运行 python -m proof_forge spec '{args.file}'。")
         job = dict(source=args.file.read_text(encoding="utf-8-sig"),
                    spec=spec.read_text(encoding="utf-8-sig"), bound=args.bound,
                    budget_ms=args.budget_ms, deepseek=args.deepseek,
@@ -168,7 +191,7 @@ def main(argv):
         if args.save_proof and data["status"] == "PROVED":
             with args.save_proof.open("x", encoding="utf8") as out:
                 out.write(data["proof"])
-            print("证明线索  " + str(args.save_proof))
+            print(("列表目标（用 check 重新归纳）  " if data.get("sequence") else "证明线索  ") + str(args.save_proof))
         return CODES[data["status"]]
     except (ValueError, OSError) as exc:
         print("INPUT_ERROR |", exc)

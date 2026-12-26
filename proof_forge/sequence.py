@@ -1,0 +1,209 @@
+"""Induction over prefixes of finite integer lists. No unfolding bound on proofs."""
+import ast
+import subprocess
+import tomllib
+from itertools import permutations
+
+import z3
+
+from .core import query
+from .counterexample import _native
+from .frontend import block, integer
+from .symbolic import execute, term
+
+
+GOALS = {
+    "profit": "非空整数价格列表，最多交易一次，先买后卖，不交易收益为 0，返回最大利润",
+    "maximum": "非空整数列表，返回最大元素",
+    "sum": "整数列表，返回所有元素之和，空列表返回 0",
+    "nonempty": "非空整数列表，返回最大连续子数组和，必须选至少一个元素",
+    "segment": "整数列表，返回最大连续子数组和，允许空段，空段和为 0",
+}
+EMPTY = {"sum", "segment"}
+
+
+def expected(kind, xs):
+    if not xs and kind not in EMPTY:
+        raise ValueError("这个目标要求非空列表")
+    if kind == "profit":
+        return max([0] + [b - a for i, a in enumerate(xs) for b in xs[i+1:]])
+    if kind == "nonempty":
+        return max(sum(xs[i:j]) for i in range(len(xs)) for j in range(i+1, len(xs)+1))
+    if kind == "segment":
+        return max([0] + [sum(xs[i:j]) for i in range(len(xs)) for j in range(i+1, len(xs)+1)])
+    if kind == "maximum":
+        return max(xs)
+    if kind == "sum":
+        return sum(xs)
+    raise ValueError("未知列表目标")
+
+
+def initial_reference(kind, first):
+    zero = z3.IntVal(0)
+    return {"profit": (first, zero), "maximum": (first,), "sum": (zero,),
+            "segment": (zero, zero), "nonempty": (first, first)}[kind]
+
+
+def reference(kind, prev, x):
+    high = lambda a, b: z3.If(a > b, a, b)
+    if kind == "profit":
+        low, best = prev
+        return z3.If(x < low, x, low), high(best, x - low)
+    if kind == "maximum":
+        return (high(prev[0], x),)
+    if kind == "sum":
+        return (prev[0] + x,)
+    tail = high(x if kind == "nonempty" else 0, prev[0] + x)
+    return tail, high(prev[1], tail)
+
+
+class ExtremumAssignments(ast.NodeTransformer):
+    """Lower scalar assignments like best = max(best, price - low)."""
+
+    def visit_Assign(self, node):
+        call = node.value
+        if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                and call.func.id in ("min", "max") and not call.keywords and len(call.args) == 2):
+            return node
+        a, b = call.args
+        op = ast.Lt() if call.func.id == "min" else ast.Gt()
+        branch = ast.If(ast.Compare(a, [op], [b]), [ast.Assign(node.targets, a)],
+                        [ast.Assign(node.targets, b)])
+        return ast.fix_missing_locations(ast.copy_location(branch, node))
+
+
+def parse_scan(source, kind):
+    tree = ast.parse(source)
+    compile(tree, "<scan>", "exec")
+    if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
+        raise ValueError("请只提供一个列表函数")
+    fn = tree.body[0]
+    args = fn.args
+    if (fn.decorator_list or getattr(fn, "type_params", ()) or len(args.args) != 1
+            or args.posonlyargs or args.defaults or args.vararg or args.kwarg or args.kwonlyargs
+            or (fn.returns and ast.unparse(fn.returns) != "int")
+            or (args.args[0].annotation and ast.unparse(args.args[0].annotation) != "list[int]")):
+        raise ValueError("列表函数只接受一个参数，可标注 list[int]，返回 int")
+    arr = args.args[0].arg
+    if len(fn.body) < 3 or not isinstance(fn.body[-2], ast.For) or not isinstance(fn.body[-1], ast.Return):
+        raise ValueError("需要初始化、for 元素 in 列表、末尾 return")
+    loop = fn.body[-2]
+    if (loop.orelse or not isinstance(loop.iter, ast.Name) or loop.iter.id != arr
+            or not isinstance(loop.target, ast.Name) or loop.target.id == arr):
+        raise ValueError("只支持只读列表的顺序遍历")
+    item = loop.target.id
+    if any(isinstance(n, ast.Name) and n.id == arr and isinstance(n.ctx, ast.Store)
+           for n in ast.walk(fn)):
+        raise ValueError("不能覆盖输入列表")
+    initial = {}
+    for stmt in fn.body[:-2]:
+        if (not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1
+                or not isinstance(stmt.targets[0], ast.Name) or stmt.targets[0].id == item
+                or stmt.targets[0].id in initial):
+            raise ValueError("循环前仅支持标量初始化")
+        value = stmt.value
+        if (isinstance(value, ast.Subscript) and isinstance(value.value, ast.Name)
+                and value.value.id == arr and isinstance(value.slice, ast.Constant)
+                and type(value.slice.value) is int and value.slice.value == 0):
+            if kind in EMPTY:
+                raise ValueError("允许空列表时不能读取首元素")
+            expr = None
+        else:
+            expr = integer(value, set(initial))
+        initial[stmt.targets[0].id] = expr
+    bound_names = {arr, fn.name} | {n.id for n in ast.walk(fn)
+                                    if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    if bound_names.isdisjoint({"min", "max"}):
+        ExtremumAssignments().visit(loop)
+    body, _ = block(loop.body, set(initial) | {item})
+    if not fn.body[-1].value:
+        raise ValueError("需要返回整数")
+    result = integer(fn.body[-1].value, set(initial))
+    return fn.name, arr, initial, item, body, result
+
+
+def analyze_scan(source, spec, bound):
+    data = tomllib.loads(spec)
+    if set(data) != {"sequence"} or not isinstance(data["sequence"], dict) or set(data["sequence"]) != {"goal"}:
+        raise ValueError("列表规约只允许 [sequence] 下的 goal")
+    kind = data["sequence"]["goal"]
+    if not isinstance(kind, str) or kind not in GOALS:
+        raise ValueError("未知列表目标")
+    name, arr, initial, item, body, result = parse_scan(source, kind)
+
+    def start(x):
+        env = {}
+        for k, expr in initial.items():
+            env[k] = x if expr is None else term(expr, env)
+        return env, initial_reference(kind, x)
+
+    def step(env, ref, x, *, first_item=False):
+        after = execute(body, {**env, item: x})
+        # Nonempty goals already summarize the first item at initialization.
+        return {k: after[k] for k in initial}, ref if first_item else reference(kind, ref, x)
+
+    first, x = z3.Ints("scan_first scan_next")
+    base, initial_ref = start(first)
+    if kind not in EMPTY:
+        base, initial_ref = step(base, initial_ref, first, first_item=True)
+    variables = {k: z3.FreshInt("acc") for k in initial}
+    refs = tuple(z3.FreshInt("ref") for _ in initial_ref)
+    after, next_ref = step(variables, refs, x)
+    info = dict(function=name, parameters=[arr], contract={"ensures": GOALS[kind]},
+                sequence=kind, steps=[], api_calls=0, status="UNKNOWN", bound=bound)
+    for keys in permutations(initial, len(refs)):
+        def relation(env, ref):
+            facts = [env[k] == v for k, v in zip(keys, ref)]
+            # Strengthening is checked in both base and induction obligations.
+            if kind == "segment":
+                facts.append(ref[0] >= 0)
+            if kind in ("profit", "segment"):
+                facts.append(ref[-1] >= 0)
+            return z3.And(*facts)
+        hyp = relation(variables, refs)
+        checks = {}
+        for label, bad in (("init", z3.Not(relation(base, initial_ref))),
+                           ("preserve", z3.And(hyp, z3.Not(relation(after, next_ref)))),
+                           ("return", z3.And(hyp, term(result, variables) != refs[-1]))):
+            checks[label] = query(bad, 1000).status
+            if checks[label] != "unsat":
+                break
+        info["steps"].append(dict(mapping=keys, checks=checks, status=checks[label]))
+        if len(checks) == 3 and all(v == "unsat" for v in checks.values()):
+            info.update(status="PROVED", mapping=keys, proof=spec)
+            return info
+        if len(info["steps"]) >= 32:
+            break
+
+    # Only refutation is bounded. Check any witness against two concrete executions.
+    limit = min(bound, 8)
+    xs = [z3.Int(f"element_{i}") for i in range(limit + 1)]
+    env, ref = start(xs[0])
+    for n in range(limit + 1):
+        if n:
+            env, ref = step(env, ref, xs[n-1], first_item=n == 1 and kind not in EMPTY)
+        elif kind not in EMPTY:
+            continue
+        out = term(result, env)
+        bad = query(out != ref[-1], 500)
+        if bad.status != "sat":
+            if bad.status != "unsat":
+                info["search_inconclusive"] = True
+            continue
+        values = [bad.assignment.get(str(v), 0) for v in xs[:n]]
+        pairs = [(v, z3.IntVal(t)) for v, t in zip(xs, values)]
+        concrete = lambda e: z3.simplify(z3.substitute(e, *pairs) if pairs else e).as_long()
+        goal = expected(kind, values)
+        try:
+            actual = _native(source, name, (values,))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            info.update(status="CHECK_ERROR", reason="原始程序重放未完成")
+            return info
+        if actual != concrete(out) or goal != concrete(ref[-1]) or actual == goal:
+            info.update(status="CHECK_ERROR", reason="原程序、符号执行与独立规约重放不一致")
+            return info
+        info.update(status="DISPROVED", evidence=dict(status="VIOLATION", inputs=[values],
+                                                      actual=actual, expected=goal, depth=n))
+        return info
+    info["search_limit"] = limit
+    return info

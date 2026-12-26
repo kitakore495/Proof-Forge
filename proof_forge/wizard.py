@@ -1,0 +1,139 @@
+"""Offline, user-confirmed specifications. Never infer intent from the solution."""
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+from .frontend import parse
+from .sequence import EMPTY, GOALS, expected, parse_scan
+
+OPTIONS = {
+    "一次买卖股票的最大利润": "profit",
+    "最大连续子数组和（非空）": "nonempty",
+    "最大连续子数组和（允许空段）": "segment",
+    "最大值": "maximum",
+    "求和": "sum",
+}
+MENU = [*OPTIONS, "每页 K 条", "每 K 个得 V 分", "除以 K 的余数", "单败淘汰赛场数"]
+
+
+def choose(examples):
+    if examples:
+        cases = []
+        for example in examples:
+            left, _, right = example.partition("=")
+            xs, wanted = json.loads(left), json.loads(right)
+            if isinstance(xs, list):
+                if len(xs) > 64 or any(type(x) is not int for x in xs) or type(wanted) is not int:
+                    raise ValueError("请提供最多 64 个整数和一个整数答案")
+                cases.append((xs, wanted))
+        if cases:
+            possible = [label for label, kind in OPTIONS.items()
+                        if all((xs or kind in EMPTY) and expected(kind, xs) == result
+                               for xs, result in cases)]
+            if not possible:
+                raise ValueError("当前列表目标都与样例冲突，请核对样例或更换目标")
+            print("与样例相符的目标（仍需确认）  " + "、".join(possible))
+    for i, label in enumerate(MENU, 1):
+        print(i, label)
+    answer = input("请选择目标编号或输入中文目标：").strip()
+    if not answer.isdigit():
+        return answer
+    if not 1 <= int(answer) <= len(MENU):
+        raise ValueError("目标编号超出范围")
+    goal = MENU[int(answer)-1]
+    for symbol, prompt in (("K", "每组数量或除数"), ("V", "每组得分")):
+        if symbol in goal:
+            goal = goal.replace(symbol, input(prompt + "：").strip())
+    return goal
+
+
+def draft(source, goal):
+    goal = goal.replace(" ", "")
+    kind = OPTIONS.get(goal)
+    if kind:
+        name, *_ = parse_scan(source, kind)
+        samples = [[-5, -2], [7, 1, 5, 3, 6, 4], [5, 2], [3]]
+        if kind in EMPTY:
+            samples.insert(0, [])
+        def oracle(xs):
+            if type(xs) is not list or len(xs) > 64 or any(type(x) is not int for x in xs):
+                raise ValueError("预览样例需要整数列表，最多 64 项。证明没有长度限制")
+            return expected(kind, xs)
+        return name, GOALS[kind], f'[sequence]\ngoal = "{kind}"\n', samples, oracle
+
+    if goal == "最大连续子数组和":
+        raise ValueError("请指定最大连续子数组和（非空）或最大连续子数组和（允许空段）。[-5,-2] 分别得到 -2 和 0")
+    match = re.fullmatch(r"每页([0-9]+)条|每([0-9]+)个得([0-9]+)分|除以([0-9]+)的余数", goal)
+    if not match and goal != "单败淘汰赛场数":
+        raise ValueError("目标不在离线菜单中，请选择 " + "、".join(MENU))
+    fn = parse(source)
+    if len(fn.params) != 1:
+        raise ValueError("此向导的整数目标需要一个参数")
+    n = "old_" + fn.params[0]
+    minimum = 0 if match else 1
+    k = int(next(filter(None, match.groups()))) if match else 2
+    if k < 1:
+        raise ValueError("每组数量或除数必须为正整数")
+    if not match:
+        expr, calc, desc = f"{n} - 1", lambda x: x - 1, "至少一支队，每场淘汰一队，直到只剩冠军"
+    elif match[1]:
+        expr, calc = f"({n} + {k-1}) // {k}", lambda x: (x+k-1)//k
+        desc = f"非负条数，每页 {k} 条，不满一页也算一页，零条返回零页"
+    elif match[2]:
+        v = int(match[3])
+        expr, calc = f"{v} * ({n} // {k})", lambda x: v * (x//k)
+        desc = f"非负数量，每满 {k} 个得 {v} 分，零头不计"
+    else:
+        expr, calc = f"{n} % {k}", lambda x: x % k
+        desc = f"非负整数除以 {k} 的余数"
+
+    def oracle(x):
+        if type(x) is not int or x < minimum:
+            raise ValueError(f"输入必须是至少为 {minimum} 的整数")
+        return calc(x)
+
+    spec = f'[contract]\nrequires = "{n} >= {minimum}"\nensures = "result == {expr}"\n'
+    return fn.name, desc, spec, sorted({minimum, k-1, k, k+1}), oracle
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="python -m proof_forge spec",
+                                     description="离线中文规约向导，省略 --goal 使用菜单")
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--goal", help="、".join(MENU))
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--example", action="append", default=[], help="可重复，例如 '[7,1,5]=4'")
+    parser.add_argument("--confirm", action="store_true", help="明确确认目标并新建文件")
+    args = parser.parse_args(argv)
+    try:
+        source = args.file.read_text(encoding="utf-8-sig")
+        name, description, spec, samples, oracle = draft(source, args.goal or choose(args.example))
+        print("请核对题意  " + description)
+        print("以下是题目要求的答案，尚未运行你的解法。")
+        for sample in samples:
+            print(f"  {name}({sample}) → {oracle(sample)}")
+        for example in args.example:
+            left, _, right = example.partition("=")
+            wanted = json.loads(right)
+            answer = oracle(json.loads(left))
+            if type(wanted) is not int or wanted != answer:
+                raise ValueError(f"样例冲突  {example}，所选目标要求 {answer}。请重新选择题意")
+            print("样例一致  " + example)
+        print(spec)
+        confirmed = args.confirm or (sys.stdin.isatty() and
+                                     input("符合题意并保存？[y/N] ").strip().lower() in ("y", "是"))
+        if not confirmed:
+            print("仅预览，未写入。核对后可加 --confirm 保存。")
+            return 0
+        path = args.out or args.file.with_suffix(".toml")
+        with path.open("x", encoding="utf8") as out:
+            out.write(spec)
+        print(f'下一步  python -m proof_forge check "{args.file}" --spec "{path}"')
+        return 0
+    except FileExistsError:
+        print("目标文件已存在，未覆盖。请用 --out 指定新文件。")
+    except (OSError, EOFError, ValueError, SyntaxError, RecursionError) as exc:
+        print("未生成规约 |", exc)
+    return 2

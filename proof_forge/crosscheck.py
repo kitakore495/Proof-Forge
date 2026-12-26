@@ -14,7 +14,7 @@ from .symbolic import formula, read_spec
 from .synthesis import attempt, contract_only, infer
 
 
-MODES = ("base", "lift", "recover", "supplied")
+MODES = ("base", "lift", "recover", "balance", "supplied")
 SIDES = ("A", "B")
 
 
@@ -88,7 +88,7 @@ def compare(fn, left, right, *, mode="base", timeout_ms=5000):
         else:
             start = perf_counter()
             selected, log = infer(fn, spec, timeout_ms, lift=mode == "lift",
-                                  recover_div=mode == "recover")
+                                  recover_div=mode == "recover", balance=mode == "balance")
             hint = dict(invariant=selected.invariant, rank=selected.rank, log=log,
                         generation_ms=round(1000 * (perf_counter() - start), 3))
         data["hints"][label] = hint

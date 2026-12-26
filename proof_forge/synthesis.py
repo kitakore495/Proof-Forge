@@ -114,6 +114,21 @@ def recover(fn, contract, model, check):
     return None
 
 
+def balances(fn, model):
+    """Conserved signed changes for pairs with constant or frozen entry values."""
+    changes = []
+    for x, start in zip(model.state, model.init, strict=True):
+        start = z3.simplify(start)
+        if z3.is_int_value(start) or any(start.eq(p) for p in model.inputs):
+            changes.append(f"({x.decl().name()} - ({start}))")
+    for scale in islice(dict.fromkeys([1, *constants(fn.body)]), 4):
+        for x, y in combinations(changes, 2):
+            for sign in ("+", "-"):
+                yield f"{x} {sign} {scale} * {y} == 0"
+                if scale != 1:
+                    yield f"{y} {sign} {scale} * {x} == 0"
+
+
 def ranks(names, old):
     yield from names
     for x in names:
@@ -156,7 +171,7 @@ class BudgetStop(Exception):
     pass
 
 
-def infer(fn, text, timeout_ms=5000, *, lift=False, recover_div=False):
+def infer(fn, text, timeout_ms=5000, *, lift=False, recover_div=False, balance=False):
     contract = contract_only(text)
     seed = attempt(fn, contract, "0 == 0", "0", timeout_ms)
     if seed.report.domain.status != "sat":
@@ -198,9 +213,11 @@ def infer(fn, text, timeout_ms=5000, *, lift=False, recover_div=False):
         extras = []
         if lift or recover_div:
             extras = list(dict.fromkeys(islice(remaining_work(hints, names, old), 16)))
+        if balance:
+            extras.extend(islice(balances(fn, model), 32))
         base = list(islice(templates(names, old), 64 - len(extras)))
         pool = {s: formula({"invariant": s}, "invariant", env) for s in base + extras}
-        log.append(f"模板池：{len(pool)} 条（上限 64，整除扩展 {len(extras)} 条）")
+        log.append(f"模板池：{len(pool)} 条（上限 64，扩展 {len(extras)} 条）")
         eliminate(model, pool, check, log)
         active = z3.And(model.pre, model.guard, *pool.values())
         for candidate in islice(ranks(names, old), 32):

@@ -1,5 +1,27 @@
 # Proof Forge · 证明工坊
 
+## v3.5 · 先测更强的符号基线，再测模型
+
+在项目根目录运行。首次安装见下方。默认完全离线。
+
+```powershell
+.\.venv\Scripts\python.exe -m proof_forge compare examples/transfer.py examples/transfer.toml examples/transfer_balance.toml --mode balance
+.\.venv\Scripts\python.exe -m experiments.paired
+```
+
+balance 也可通过 verify --auto --balance 使用。从循环入口的常量或原参数快照构造变化量，猜测 Δx ± k·Δy = 0。系数取 1 和源码中最多三个大于 1 的整数。最多 32 条新模板，共用 64 条上限，可能挤掉旧模板。按初始化和保持性反模型删减，再独立验证五项义务。不能覆盖一般线性关系。
+
+4 个自建案例 × 两种等价写法，每种方法每题输出一张交叉矩阵。两行均跨列通过的题数为 base 0/4、recover 0/4、balance 1/4。control 4/4 是看到结果后设计的正对照，同一条参考线索给两行。没有外部模型实测，没有独立盲测。JSONL 中 generation_ms 为生成用时，elapsed_ms 为单格复核时间，超时沿用 v3.4 口径。
+
+可选的付费实验要求在本机环境中配置 DEEPSEEK_API_KEY。仅 capture 会向 DeepSeek 官方接口发送内置程序、单份规约和固定提示词，共 8 次，每次最多 1024 个输出 token。输出文件须不存在。请把响应保存在仓库外。
+
+```powershell
+.\.venv\Scripts\python.exe -m experiments.paired --capture ../responses.jsonl
+.\.venv\Scripts\python.exe -m experiments.paired --replay ../responses.jsonl
+```
+
+每侧限一个候选。记录模型名、服务返回的 token 用量、延时及提示词摘要。重放拒绝重复记录。缺失、请求失败、提示词变动或格式错误会单列，不应从总题数剔除。摘要用于匹配输入，不能认证模型来源。离线和模型仅共享最终复核规则，生成成本不同。程序不会执行模型代码。
+
 ## v3.4 · 同一程序的两份规约，交叉复核证明线索
 
 在项目根目录运行。首次使用按下文安装依赖。下面以 A 表示公式规约，B 表示业务不等式。

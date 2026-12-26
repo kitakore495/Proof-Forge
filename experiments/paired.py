@@ -82,12 +82,12 @@ def request(message, key):
                 content=data["choices"][0]["message"]["content"])
 
 
-def capture(path):
+def capture(path, tasks=None):
     key = os.getenv("DEEPSEEK_API_KEY")
     if not key:
         raise ValueError("缺少 DEEPSEEK_API_KEY，未发送请求")
     with path.open("x", encoding="utf8") as out:
-        for name, task in TASKS.items():
+        for name, task in (TASKS if tasks is None else tasks).items():
             for side, spec in zip("AB", contracts(task)):
                 message = prompt(task[0], spec)
                 row = dict(case=name, side=side, digest=digest(message))
@@ -96,6 +96,10 @@ def capture(path):
                     row.update(request(message, key))
                 except (OSError, ValueError, LookupError, TypeError) as exc:
                     row["error"] = type(exc).__name__
+                    row["http_status"] = getattr(exc, "code", None)
+                    if row["http_status"] in (400, 401, 402, 403, 404, 429):
+                        print(json.dumps(row), file=out, flush=True)
+                        return
                 row["generation_ms"] = round((perf_counter() - start) * 1000, 2)
                 print(json.dumps(row), file=out, flush=True)
 

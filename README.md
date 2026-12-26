@@ -1,5 +1,31 @@
 # Proof Forge · 证明工坊
 
+## v3.6 · 真实模型单次提议与跨规约迁移
+
+在仓库根目录执行以下命令即可离线复核。pilot.jsonl 保存本轮 12 条模型响应与用量，不需要联网。--save 可选，要求目录尚不存在。
+
+```powershell
+.\.venv\Scripts\python.exe -m experiments.transport experiments/pilot.jsonl --save pilot-transfers
+.\.venv\Scripts\python.exe -m experiments.holdout --replay experiments/pilot.jsonl
+```
+
+6 个新构造程序，每题两份经 Z3 确认等价的规约。沿用 v3.5 提示词和求解预算，DeepSeek Flash 每侧独立请求一次，未重试。共 2051 输入、362 输出 token。符号组包含 base、lift、recover、balance。各自生成的 A、B 两组线索分别在 A、B 上复核。每题只计一次。
+
+| 程序 | 模型可跨列通过的线索来源 | 符号组中两侧都通过的方法 |
+|---|---|---|
+| toggle 奇偶翻转 | A | 无 |
+| distance 走到原点 | 度量语法不支持 | 无 |
+| drain 倒数 | A、B | 全部 |
+| bundle 满七装箱 | B | recover、balance |
+| split 交替分配 | 无 | 无 |
+| catchup 追及 | 无 | 无 |
+
+**预设主指标**要求同一种方法两侧均能生成可迁移线索。模型 1/6，四个符号方法取并集 2/6。双方均通过 1 题，仅符号通过 1 题，均未达标 3 题，1 题因无效候选单列。distance 的条件表达式和 abs 调用超出当前语言。INVALID_PROPOSAL 不能解释为程序错误。
+
+**事后分析**允许任一侧成功。模型 3/6，符号组 2/6。两个 HINT_GAP 的方向相反。transport 只导出单侧成功且在另一份原始规约上重新通过的结果。CSV 中 primary 保留预设分组，model_origins 和 symbolic_any 报告探索性结果。这组样本小，包含与开发题相近的算法，也没有同一提示重复采样对照。无法据此推断改写有因果收益或模型普遍优于符号搜索。
+
+重新采集需设置 DEEPSEEK_API_KEY 并显式运行 python -m experiments.holdout --capture ../fresh.jsonl，最多 12 次付费请求。新采样可能变化。仅重放公开记录可复核本轮结论。
+
 ## v3.5 · 先测更强的符号基线，再测模型
 
 在项目根目录运行。首次安装见下方。默认完全离线。

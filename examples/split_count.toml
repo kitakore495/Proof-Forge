@@ -1,0 +1,3 @@
+[count_match]
+min_length = 2
+when = "index + 1 < length and left + value >= right"

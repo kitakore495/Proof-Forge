@@ -151,7 +151,7 @@ def selections(program, goal, info):
                 yield proof
 
 
-def membership(program, proof, exception, joint=False):
+def membership(program, proof, exception, joint=False, views=None):
     """Prove provenance for every nonempty prefix, including key changes."""
     x = z3.FreshInt("item")
     key = proof["key"]
@@ -167,9 +167,33 @@ def membership(program, proof, exception, joint=False):
     pool = [key]
     if joint:
         pool += [k for k in old if k != key][:11]
+    aligned = {k: (True, True, True) for k in pool}
+    if views is not None:
+        # Two probes propose a total observation, never an axiom about the store.
+        # Even for a non-affine update the same view must pass both universal
+        # checks below. Keep the raw key: the rescan counts that exact value.
+        for name in pool[1:]:
+            samples = [z3.simplify(z3.substitute(first[name], (x, z3.IntVal(i))))
+                       for i in (0, 1)]
+            if not all(z3.is_int_value(s) for s in samples):
+                continue
+            b, one = (s.as_long() for s in samples)
+            a = one - b
+            if not a or (a == 1 and b == 0):
+                continue
+            views[name] = dict(scale=a, offset=b)
+            # Exact divisibility makes sign changes commute with integer
+            # division. Prove it at entry and preserve it alongside provenance.
+            aligned[name] = tuple((env[name] - b) % abs(a) == 0
+                                  for env in (first, old, new))
+            for env in (first, old, new):
+                numerator = (env[name] - b) * (1 if a > 0 else -1)
+                env[name] = z3.simplify(numerator / abs(a))
+        if not views:
+            return {"proposal": "empty"}, []
     checks = {}
     for k in pool.copy():
-        status = query(z3.Not(from_item(first[k])), 500).status
+        status = query(z3.Not(z3.And(aligned[k][0], from_item(first[k]))), 500).status
         if status != "unsat":
             if k == key:
                 return {"first": status}, []
@@ -179,7 +203,9 @@ def membership(program, proof, exception, joint=False):
     while True:
         steps = {}
         for k in pool:
-            bad = z3.And(z3.Not(from_item(new[k])), *[new[k] != old[t] for t in pool])
+            inherited = z3.Or(from_item(new[k]), *[new[k] == old[t] for t in pool])
+            bad = z3.And(*[aligned[t][1] for t in pool],
+                         z3.Not(z3.And(aligned[k][2], inherited)))
             status = query(bad, 500).status
             if status != "unsat":
                 if k == key:
@@ -271,10 +297,16 @@ def count_proof(program, goal, proof):
         return False
     # Propose the contract's no-result value only for goals with a sentinel.
     choices = [None, goal.expected([])] if goal.allows_empty else [None]
-    modes = [False, True] if len(program.initial) > 1 else [False]
-    for joint, exception in ((j, e) for j in modes for e in choices):
-        checks, tracked = membership(program, proof, exception, joint)
+    modes = ["single", "joint", "decoded"] if len(program.initial) > 1 else ["single"]
+    for mode, exception in ((m, e) for m in modes for e in choices):
+        joint = mode != "single"
+        views = {} if mode == "decoded" else None
+        checks, tracked = membership(program, proof, exception, joint, views)
+        if views == {}:
+            break
         trial = dict(exception=exception, checks=checks, tracked=tracked, joint=joint)
+        if views:
+            trial["views"] = views
         proof["refinements"].append(trial)
         if any(s != "unsat" for s in checks.values()):
             continue

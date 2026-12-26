@@ -1,4 +1,4 @@
-"""Prove first-hit search by induction on prefixes with no earlier match."""
+"""Induction over indexed scans: first hit or number of matching positions."""
 import ast
 import subprocess
 import tomllib
@@ -14,15 +14,15 @@ from .sequence import scan_function
 from .symbolic import execute, term
 
 
-def parse(source):
+def parse(source, counting=False):
     fn, arr = scan_function(source)
     if len(fn.body) < 2 or not isinstance(fn.body[-2], ast.For):
         raise ValueError("需要末尾 for 和无解返回值")
     loop = fn.body[-2]
     bound = {arr, fn.name} | {n.id for n in ast.walk(fn)
                               if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
-    if bound & {"sum", "enumerate"}:
-        raise ValueError("不能遮蔽 sum 或 enumerate")
+    if bound & {"sum", "enumerate", "len"}:
+        raise ValueError("不能遮蔽 sum、len 或 enumerate")
 
     def call(node, name):
         return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
@@ -37,13 +37,24 @@ def parse(source):
     if idx == item:
         raise ValueError("下标与元素不能同名")
     total = z3.FreshInt("total")
+    length = z3.FreshInt("length")
     base = {}
     for stmt in fn.body[:-2]:
         if (not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1
                 or not isinstance(stmt.targets[0], ast.Name) or stmt.targets[0].id in (idx, item)):
-            raise ValueError("遍历前只允许标量初始化或 sum(输入列表)")
+            raise ValueError("遍历前只允许标量初始化、len 或 sum(输入列表)")
         base[stmt.targets[0].id] = (total if call(stmt.value, "sum")
+                                    else length if call(stmt.value, "len")
                                     else term(integer(stmt.value, set(base)), base))
+    miss = integer(fn.body[-1].value, set(base))
+    if counting:
+        body, _ = block(loop.body, set(base) | {idx, item})
+
+        def advance(state, i, x):
+            following = execute(body, {**state, idx: i, item: x})
+            return z3.BoolVal(False), z3.IntVal(0), {k: following[k] for k in base}
+
+        return fn.name, total, length, base, advance, miss
     branches = [j for j, s in enumerate(loop.body) if isinstance(s, ast.If)
                 and not s.orelse and len(s.body) == 1 and isinstance(s.body[0], ast.Return)]
     if len(branches) != 1:
@@ -54,29 +65,38 @@ def parse(source):
     guard = condition(branch.test, names)
     answer = integer(branch.body[0].value, names)
     after, _ = block(loop.body[j+1:], names)
-    miss = integer(fn.body[-1].value, set(base))
 
     def visit(state, i, x):
         here = execute(before, {**state, idx: i, item: x})
         following = execute(after, here)
         return term(guard, here), term(answer, here), {k: following[k] for k in base}
 
-    return fn.name, total, base, visit, miss
+    return fn.name, total, length, base, visit, miss
 
 
-def context(i, x, left, total):
-    return dict(index=i, value=x, left=left, total=total, right=total-left-x)
+def context(i, x, left, total, length):
+    return dict(index=i, value=x, left=left, total=total, right=total-left-x, length=length)
 
 
-def prove(total, base, visit, miss, predicate, info):
+def prove(total, length, base, visit, miss, predicate, info):
     state = {k: z3.FreshInt("var") for k in base}
     i, x, left = (z3.FreshInt(k) for k in ("index", "item", "left"))
     stop, answer, after = visit(state, i, x)
-    match = term(predicate, context(i, x, left, total))
+    match = term(predicate, context(i, x, left, total, length))
     zero = z3.IntVal(0)
-    current = (*state.values(), total, i, left)
-    entry = (*base.values(), total, zero, zero)
-    following = (*after.values(), total, i+1, left+x)
+    counting = info["count_match"]
+    hits = z3.FreshInt("hits")
+    current = (*state.values(), total, length, i, left)
+    entry = (*base.values(), total, length, zero, zero)
+    following = (*after.values(), total, length, i+1, left+x)
+    names = [*state, "@total", "@length", "@index", "@left"]
+    if counting:
+        current += (hits,)
+        entry += (zero,)
+        following += (hits + z3.If(match, 1, 0),)
+        names.append("@hits")
+    domain = length >= info["min_length"]
+    active = z3.And(domain, i >= 0, i < length)
 
     def check(expr):
         solver = z3.Solver()
@@ -88,26 +108,31 @@ def prove(total, base, visit, miss, predicate, info):
         return solver.model() if status == z3.sat else None
 
     try:
-        rows = affine.infer_rows(current, z3.BoolVal(True), entry, z3.Not(stop), following, check)
+        rows = affine.infer_rows(current, domain, entry, z3.And(active, z3.Not(stop)), following, check)
     except TimeoutError as exc:
         info["checks"]["infer"] = str(exc)
         return False
-    labels = [z3.Int(k) for k in (*state, "@total", "@index", "@left")]
+    labels = [z3.Int(k) for k in names]
     info["relations"] = [affine.render(row, labels) for row in rows]
 
     def invariant(values):
-        return z3.And(values[-2] >= 0, *affine.equations(rows, values))
+        return z3.And(*affine.equations(rows, values))
 
     # At entry no index precedes 0. A continuing step extends the excluded
     # prefix by exactly the current non-match. At exhaustion left == total.
-    inv = invariant(current)
-    for name, bad in [
-        ("init", z3.Not(invariant(entry))),
-        ("skip", z3.And(inv, z3.Not(stop), match)),
+    inv = z3.And(active, invariant(current))
+    end = z3.And(domain, i == length, left == total, invariant(current))
+    obligations = [
+        ("init", z3.And(domain, z3.Not(invariant(entry)))),
         ("preserve", z3.And(inv, z3.Not(stop), z3.Not(invariant(following)))),
-        ("hit", z3.And(inv, stop, z3.Or(z3.Not(match), answer != i))),
-        ("exhausted", z3.And(inv, left == total, term(miss, state) != -1)),
-    ]:
+        ("exhausted", z3.And(end, term(miss, state) != (hits if counting else -1))),
+    ]
+    if not counting:
+        obligations[1:1] = [
+            ("skip", z3.And(inv, z3.Not(stop), match)),
+            ("hit", z3.And(inv, stop, z3.Or(z3.Not(match), answer != i))),
+        ]
+    for name, bad in obligations:
         result = query(bad, 700)
         info["checks"][name] = result.status
         if result.status != "unsat":
@@ -116,8 +141,9 @@ def prove(total, base, visit, miss, predicate, info):
     return True
 
 
-def replay(source, total, base, visit, miss, predicate, info):
-    for n in range(info["search_limit"]+1):
+def replay(source, total, length, base, visit, miss, predicate, info):
+    counting = info["count_match"]
+    for n in range(info["min_length"], info["search_limit"]+1):
         xs = [z3.FreshInt("input") for _ in range(n)]
         state = base
         steps = []
@@ -125,49 +151,59 @@ def replay(source, total, base, visit, miss, predicate, info):
         for j, x in enumerate(xs):
             i = z3.IntVal(j)
             stop, answer, state = visit(state, i, x)
-            steps.append((stop, answer, term(predicate, context(i, x, left, total))))
+            steps.append((stop, answer, term(predicate, context(i, x, left, total, length))))
             left = left + x
-        result, target, depth = term(miss, state), z3.IntVal(-1), z3.IntVal(n)
+        result, target, depth = term(miss, state), z3.IntVal(0 if counting else -1), z3.IntVal(n)
         for j in reversed(range(n)):
             stop, answer, match = steps[j]
             result = z3.If(stop, answer, result)
-            target = z3.If(match, j, target)
+            target = target + z3.If(match, 1, 0) if counting else z3.If(match, j, target)
             depth = z3.If(stop, j+1, depth)
-        bad = query(z3.And(total == left, result != target), 600)
+        bad = query(z3.And(length == n, total == left, result != target), 600)
         if bad.status != "sat":
             if bad.status != "unsat":
                 info["search_inconclusive"] = True
             continue
         values = [bad.assignment.get(str(x), 0) for x in xs]
-        pairs = [(x, z3.IntVal(v)) for x, v in zip(xs, values)] + [(total, z3.IntVal(sum(values)))]
+        pairs = [(x, z3.IntVal(v)) for x, v in zip(xs, values)]
+        pairs.extend([(total, z3.IntVal(sum(values))), (length, z3.IntVal(n))])
 
         def number(expr):
             return z3.simplify(z3.substitute(expr, *pairs)).as_long()
 
         try:
             actual = _native(source, info["function"], (values,))
-            expected = next((j for j, x in enumerate(values) if evaluate(predicate, dict(
-                index=j, value=x, left=sum(values[:j]), right=sum(values[j+1:]), total=sum(values)))), -1)
+            matches = [j for j, x in enumerate(values) if evaluate(predicate, dict(
+                index=j, value=x, length=n, left=sum(values[:j]), right=sum(values[j+1:]),
+                total=sum(values)))]
+            expected = len(matches) if counting else next(iter(matches), -1)
             if actual == expected or actual != number(result) or expected != number(target):
                 raise ValueError
             info.update(status="DISPROVED", evidence=dict(status="VIOLATION", inputs=[values],
                         actual=actual, expected=expected, depth=number(depth), length=n))
         except (ValueError, OSError, subprocess.SubprocessError, z3.Z3Exception):
-            info.update(status="CHECK_ERROR", reason="首次命中重放失败或结果不一致")
+            info.update(status="CHECK_ERROR", reason="下标扫描重放失败或结果不一致")
         return
 
 
 def analyze(source, spec, bound):
     data = tomllib.loads(spec)
-    goal = data.get("first_match")
-    if (set(data) != {"first_match"} or not isinstance(goal, dict) or set(goal) != {"when"}
-            or not isinstance(goal["when"], str)):
-        raise ValueError("请在 [first_match] 下仅提供 when 条件字符串")
+    counting = "count_match" in data
+    kind = "count_match" if counting else "first_match"
+    goal = data.get(kind)
+    if (set(data) != {kind} or not isinstance(goal, dict) or set(goal) - {"when", "min_length"}
+            or not isinstance(goal.get("when"), str)):
+        raise ValueError("请仅提供 when 条件字符串和可选的 min_length")
+    minimum = goal.get("min_length", 0)
+    if type(minimum) is not int or minimum < 0:
+        raise ValueError("min_length 必须是非负整数")
     predicate = condition(ast.parse(goal["when"], mode="eval").body,
-                          {"index", "value", "left", "right", "total"})
-    name, *args = parse(source)
-    info = dict(function=name, first_match=True, api_calls=0, termination=True, checks={},
-                contract={"ensures": f"返回满足 {goal['when']} 的最小下标，无解返回 -1"},
+                          {"index", "value", "left", "right", "total", "length"})
+    name, *args = parse(source, counting)
+    target = "下标个数" if counting else "最小下标，无解返回 -1"
+    info = dict(function=name, first_match=not counting, count_match=counting, min_length=minimum,
+                api_calls=0, termination=True, checks={},
+                contract={"ensures": f"长度至少为 {minimum}，返回满足 {goal['when']} 的{target}"},
                 status="UNKNOWN", bound=bound)
     if prove(*args, predicate, info):
         info.update(status="PROVED", proof=spec)

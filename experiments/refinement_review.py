@@ -29,7 +29,13 @@ def controls():
     yield frequency, "cached_first", cached, HALF.spec(), "PROVED"
     encoded = cached.replace("saved = x", "saved = x + 1").replace(
         "candidate = saved", "candidate = saved - 1")
-    yield frequency, "encoded_first", encoded, HALF.spec(), "UNKNOWN"
+    yield frequency, "encoded_first", encoded, HALF.spec(), "PROVED"
+    piecewise = cached.replace("saved = x", """saved = 2 * x
+            if x < 0:
+                saved = -2 * x - 1""").replace("candidate = saved", """candidate = saved // 2
+            if saved % 2 == 1:
+                candidate = -candidate - 1""")
+    yield frequency, "piecewise_first", piecewise, HALF.spec(), "UNKNOWN"
     for name, source, expected in [
         ("ordinary", FALLBACK, "PROVED"),
         ("sentinel", reset(-1), "PROVED"),

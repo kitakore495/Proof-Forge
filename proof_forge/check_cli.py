@@ -37,10 +37,10 @@ def worker():
     try:
         job = json.load(sys.stdin.buffer)
         data = tomllib.loads(job["spec"])
-        if "first_match" in data:
+        if "first_match" in data or "count_match" in data:
             from .first_match import analyze as analyze_first
             if job["deepseek"] or job["candidates"] is not None:
-                raise ValueError("首次命中仅支持本地证明，未发送解答")
+                raise ValueError("下标扫描仅支持本地证明，未发送解答")
             bound = 8 if job["bound"] is None else job["bound"]
             result = analyze_first(job["source"], job["spec"], bound)
         elif "frequency" in data:
@@ -113,15 +113,21 @@ def explain(data):
             lines.append(f"规约期望 {evidence['expected']}，执行循环 {evidence['depth']} 轮。")
     elif status == "CHECK_ERROR" and evidence:
         lines.append("重放异常，停止判断。 " + evidence["status"] + " " + evidence["detail"])
-    elif data.get("first_match") and status in ("PROVED", "UNKNOWN"):
+    elif (data.get("first_match") or data.get("count_match")) and status in ("PROVED", "UNKNOWN"):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，按下标顺序遍历有限列表。")
         if status == "PROVED":
-            lines.append("每次继续都已排除当前位置，因此命中时没有更早的答案，遍历完则无解。")
+            if data.get("count_match"):
+                lines.append("逐项归纳已证，最终结果等于所有命中位置的数量 @hits。")
+            else:
+                lines.append("每次继续都已排除当前位置，因此命中时没有更早的答案，遍历完则无解。")
             lines.extend(data["relations"])
         else:
             lines.append(f"未证义务 {data.get('failed', 'infer')}，检查结果 {data['checks']}。")
-            lines.append(f"长度 {data['search_limit']} 以内未确认真实反例。")
+            if data["min_length"] > data["search_limit"]:
+                lines.append("反例上限小于最短合法长度，未搜索。")
+            else:
+                lines.append(f"长度 {data['search_limit']} 以内未确认真实反例。")
     elif data.get("frequency") and status in ("PROVED", "UNKNOWN"):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，两次顺序遍历同一有限列表。")
@@ -139,6 +145,10 @@ def explain(data):
                 exc = proof["membership"]["exception"]
                 extra = "" if exc is None else f"，或等于 {exc}"
                 lines.append(f"精化已证，非空前缀的 {proof['key']} 来自已读元素{extra}。")
+                for name, view in proof["membership"].get("views", {}).items():
+                    if name in proof["membership"]["tracked"]:
+                        a, b = view["scale"], view["offset"]
+                        lines.append(f"已验证来源表达式  ({name} - ({b})) * {1 if a > 0 else -1} // {abs(a)}")
                 pair = proof.get("pair_search", {})
                 if pair.get("status") == "witness":
                     lines.append(f"两组输入 {pair['reachable_input']} 和 {pair['other_input']} 均正确。"
@@ -252,7 +262,7 @@ def main(argv):
         if args.save_proof and data["status"] == "PROVED":
             with args.save_proof.open("x", encoding="utf8") as out:
                 out.write(data["proof"])
-            is_list = any(data.get(k) for k in ("sequence", "frequency", "first_match"))
+            is_list = any(data.get(k) for k in ("sequence", "frequency", "first_match", "count_match"))
             print(("列表规约（用 check 重新归纳）  " if is_list else "证明线索  ") + str(args.save_proof))
         return CODES[data["status"]]
     except (ValueError, OSError) as exc:

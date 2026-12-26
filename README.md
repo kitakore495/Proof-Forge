@@ -2,6 +2,22 @@
 
 把一段受限 Python 函数和人工确认的规约交给验证器。程序先从 AST 构建整数状态转移，尝试寻找循环不变量和终止度量，再由 Z3 独立检查。线索可以来自模板、离线模型回答或人工。验证失败时，系统尝试重放实际错误输入。
 
+## v3.20 · 统计满足条件的位置，追踪变量变换后的来源
+
+[力扣 2270](https://leetcode.com/problems/number-of-ways-to-split-array/description/) 要求统计左侧和不小于右侧和、两段都非空的分割点。[解答](examples/split_count.py) 与[规约](examples/split_count.toml) 使用同一整数列表。下面使用安装步骤中的 $py，均可离线运行。
+
+```powershell
+& $py -m proof_forge check examples/split_count.py --bound 0
+& $py -m experiments.count_review
+& $py -m experiments.representation_review
+```
+
+在 [count_match] 中，when 按零基下标逐项求值，返回满足条件的位置总数。index、value 是当前位置和元素，left、right 都不含当前项，所以在当前位置之后分割要用 left + value。length 是列表长度。这里还要求 index + 1 < length，避免把末项算成分割点。min_length 默认为 0，本例为 2。当前证明覆盖长度至少 2 的任意有限整数列表。未检查平台包装、资源上限或复杂度。
+
+两种下标规约共用 [扫描验证器](proof_forge/first_match.py)。允许在循环前把 sum 或 len 赋给标量。count_match 模式下枚举整个列表，不允许提前返回。每处理一个位置，参考计数 @hits 按规约增加 0 或 1。检查初始等式、逐步保持以及遍历结束时返回值等于 @hits。仿射推断可以处理补集计数。反例搜索遵守 min_length，最多搜索到长度 8，使用原函数、符号模型和切片求和核对。
+
+[两轮统计](proof_forge/twopass.py) 若直接追踪来源失败，会尝试从首步取两个点推测辅助变量的比例和偏移。检查首项及任意一步时，同时证明去偏移后整除和还原值的来源。JSON 的 membership.views 记录提议，只有 tracked 内的项通过联合检查。探测点本身不构成证明。分段表示仍可能未决。实验使用同一算法的多种写法，不代表独立题目或模型收益。
+
 ## v3.19 · 首次命中与跨轮来源证明
 
 [中心下标解答](examples/pivot.py) 对应[力扣 724](https://leetcode.com/problems/find-pivot-index/description/)。[规约](examples/pivot.toml) 在 [first_match] 下用 when 指定谓词。目标是最早满足条件的下标，无解返回 −1。输入域为任意有限整数列表，包含空表。安装后运行以下离线命令。

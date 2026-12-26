@@ -8,6 +8,7 @@ import tomllib
 
 from . import __version__, provider
 from .core import verify
+from .boundaries import probe
 from .counterexample import diagnose
 from .feedback import describe
 from .frontend import parse
@@ -32,8 +33,11 @@ def score(trial):
             sum(c.status == "unsat" for c in r.checks.values()))
 
 
-def analyze(source, spec, *, bound=8, budget_ms=15000, candidates=None, deepseek=False,
+def analyze(source, spec, *, bound=None, budget_ms=15000, candidates=None, deepseek=False,
             progress=None):
+    adaptive = bound is None
+    if adaptive:
+        bound = 32
     if not 0 <= bound <= 1000 or not 1 <= budget_ms <= 3600000:
         raise ValueError("预算或搜索范围无效")
     if candidates is not None and deepseek:
@@ -49,7 +53,7 @@ def analyze(source, spec, *, bound=8, budget_ms=15000, candidates=None, deepseek
     if candidates is not None and (not isinstance(proposals, list) or not 1 <= len(proposals) <= 32):
         raise ValueError("候选文件必须是含 1 至 32 项的 JSON 数组")
     data = dict(version=__version__, function=fn.name, parameters=fn.params,
-                contract=tomllib.loads(contract)["contract"], bound=bound, budget_ms=budget_ms,
+                contract=tomllib.loads(contract)["contract"], bound=bound, adaptive=adaptive, budget_ms=budget_ms,
                 status="UNKNOWN", steps=[], selected=None, evidence=None, api_calls=0)
     best = None
     seen = set()
@@ -106,8 +110,17 @@ def analyze(source, spec, *, bound=8, budget_ms=15000, candidates=None, deepseek
     def search_error():
         if best.report.domain.status != "sat" or best.report.partial:
             return False
-        evidence = diagnose(source, best.text, fn, best.model, best.report,
-                            bound=bound, timeout_ms=min(remaining(), max(1, budget_ms // 4)))
+        evidence = None
+        if adaptive:
+            evidence, stats = probe(source, best.text, fn, min(100, remaining()))
+            data["boundary"] = stats
+            event("boundary", evidence.status if evidence else "NO_HIT", **stats)
+        if evidence is None:
+            data["search"] = "symbolic"
+            evidence = diagnose(source, best.text, fn, best.model, best.report,
+                                bound=bound, timeout_ms=min(remaining(), max(1, budget_ms // 4)))
+        else:
+            data["search"] = "boundary"
         data["evidence"] = asdict(evidence)
         event("replay", evidence.status)
         if evidence.status == "VIOLATION":

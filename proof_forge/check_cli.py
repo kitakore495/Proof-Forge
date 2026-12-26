@@ -117,6 +117,11 @@ def explain(data):
                 lines.append(f"至多 {evidence['depth']} 轮未找到真实错误，仍不能据此证明正确。")
             elif evidence:
                 lines.append("反例检查未完成  " + evidence["status"])
+    if "boundary" in data:
+        stats = data["boundary"]
+        lines.append(f"边界探测  {stats['tried']} 个合法输入，{stats['limited']} 个达到轮数上限。")
+        if data.get("search") == "boundary" and status == "DISPROVED":
+            lines.append("反例来自边界探测，已通过原程序重放。")
     for step in data.get("steps", []):
         if step["status"] in ("INVALID", "NO_KEY", "CONFIG_ERROR", "PROVIDER_ERROR"):
             reason = step.get("reason", "")
@@ -132,7 +137,7 @@ def main(argv):
                                      description="一键验证整数函数，默认离线。")
     parser.add_argument("file", type=Path)
     parser.add_argument("--spec", type=Path, help="默认同名 .toml")
-    parser.add_argument("--bound", type=int, default=8, help="反例搜索最多循环轮数，默认 8")
+    parser.add_argument("--bound", type=int, default=None, help="显式指定固定搜索上限，关闭自动边界探测")
     parser.add_argument("--budget-ms", type=int, default=15000, help="总检查预算，默认 15000 毫秒")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--candidates", type=Path, help="本地方法未证时尝试离线候选 JSON")
@@ -141,7 +146,7 @@ def main(argv):
     parser.add_argument("--json", type=Path, help="把检查过程写入新 JSON 文件")
     parser.add_argument("--save-proof", type=Path, help="仅在证明通过时写入新 TOML 文件")
     args = parser.parse_args(argv)
-    if not 0 <= args.bound <= 1000 or not 1 <= args.budget_ms <= 3600000:
+    if (args.bound is not None and not 0 <= args.bound <= 1000) or not 1 <= args.budget_ms <= 3600000:
         parser.error("要求 0 ≤ bound ≤ 1000 且 1 ≤ budget-ms ≤ 3600000")
     try:
         outputs = [p.resolve() for p in (args.json, args.save_proof) if p]

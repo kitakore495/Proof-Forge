@@ -37,7 +37,7 @@ ensures = "result == 3 * (old_n // 2)"
 & $py -m proof_forge verify solve.py --spec checked.toml --proof-only
 ```
 
---spec 可另指定规约。--json 保存各阶段、失败义务、反例轨迹和耗时。仅 PROVED 会写出 --save-proof 指定的文件，验证时仍需重新检查。输出路径不可覆盖。--budget-ms 默认 15000，涵盖工作进程启动、求解、重放和可选请求。父进程启动与文件读写另计。--bound 默认 8，只限制反例搜索深度。
+--spec 可另指定规约。--json 保存各阶段、失败义务、反例轨迹和耗时。仅 PROVED 会写出 --save-proof 指定的文件，验证时仍需重新检查。输出路径不可覆盖。--budget-ms 默认 15000，涵盖工作进程启动、求解、重放和可选请求。父进程启动与文件读写另计。默认采用自动边界探测与逐层符号搜索。
 
 ### 看一条额外线索怎样改变结论
 
@@ -61,6 +61,14 @@ check 先检查已有线索，尝试仿射等式、真实反例重放、整除�
 - 循环检查初始化、保持性、退出正确性、度量非负和严格下降。所有检查依赖前端语义、规约和 Z3。局部反模型可能根本到达不了。原生重放只面向受支持的本地样例，子进程隔离不构成通用安全沙箱。
 - AI 只负责提议线索。可用 --candidates 复核[离线回答](examples/batches_candidates.json)。付费采集入口与日常验证分开。详见[历史实验和命令](HISTORY.md)。
 
+## v3.13 · 自动寻找真实错误
+
+check 没能证明功能正确性时，先用源码和规约里的整数、相邻值以及常量乘积生成至多 64 组候选。跳过非法输入，中间表示每组最多执行 256 轮，探测阶段在输入之间检查 100 毫秒时限。发现可疑值后必须重放原程序。没命中才调用原有的增量符号搜索，从第 0 轮逐层检查到第 32 轮或耗尽预算。显式 --bound N 会关闭自动探测，按指定上限搜索。verify 的原有行为不变。
+
+边界探测可能找到很深的错误，不保证反例最小，也不能证明程序正确。多参数目前只尝试相同值或单个参数变化，其余置零。JSON 的 boundary 记录试探数量和限额，search 区分 boundary 与 symbolic。两条路都没找到反例时，仍要通过完整证明才能判定 PROVED。
+
+运行 python -m experiments.search_review 可离线复核新增的 4 个自建函数和 8 个错误变体。对每题穷举 0 到 4095 确认预期。单独边界命中 6/8，固定 8 轮命中 3/8，固定 32 轮命中 6/8，自动流程命中 8/8。4 个正确对照中自动流程证明 3 个、1 个未知。检查进程每题上限 5 秒。结果仅适用于这组样例，题型与前版有相似结构。
+
 ## v3.12 · 测试通过后还能找到错误吗？
 
 在项目根目录用已安装依赖的 Python 运行，默认离线。导出路径须是新目录。前两条命令分别运行全量实验和导出一个边界错误。
@@ -71,7 +79,7 @@ python -m experiments.mutations --export shipping_edge ../shipping-demo
 python -m proof_forge check ../shipping-demo/case.py
 python -m experiments.mutations --export billing_late ../billing-demo
 python -m proof_forge check ../billing-demo/case.py
-python -m proof_forge check ../billing-demo/case.py --bound 16
+python -m proof_forge check ../billing-demo/case.py --bound 8
 ```
 
 范围限于 [五个构造函数和 16 个单点变体](experiments/mutation_cases.py)。逐个运行全部 0 到 4095 的整数，用独立计算的期望值并核对规约，确认 2 个变体在这个域上等价，14 个有错。只有这 14 个进入检出率分母。框架仅运行内置样例，不接受第三方源码作为变体输入。
@@ -86,7 +94,7 @@ python -m proof_forge check ../billing-demo/case.py --bound 16
 
 各方法每题耗时上限 5 秒，测试组另有样例数量上限。报告记录首次命中或停止时耗时。check 包含子进程启动和重放，其他方法计时开销不同。边界组使用人工提供的业务阈值。单次小样本结果不能外推为一般排名。
 
-shipping_edge 只在 799 出错。billing_late 的错误要执行 13 轮才可见。默认深度未找到反例时返回 UNKNOWN，不能判为正确。事后把三道计费漏检题的深度改成 16，都找到并重放了真实反例，原成绩保持不变。详情见 [实验脚本](experiments/mutations.py)。
+shipping_edge 只在 799 出错。billing_late 的错误要执行 13 轮才可见。v3.12 默认深度 8 未找到反例时返回 UNKNOWN，不能判为正确。事后把三道计费漏检题的深度改成 16，都找到并重放了真实反例，原成绩保持不变。详情见 [实验脚本](experiments/mutations.py)。
 
 ## v3.10 · 自动推断仿射等式
 

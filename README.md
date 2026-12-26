@@ -1,5 +1,20 @@
 # Proof Forge · 证明工坊
 
+## v3.3 · 终止性证明失败时，修订度量还是补充不变量？
+
+在项目根目录执行，首次使用请先按下文安装依赖。
+
+```powershell
+.\.venv\Scripts\python.exe -m proof_forge verify examples/tournament.py --spec examples/flat.toml --repair guided
+.\.venv\Scripts\python.exe -m proof_forge verify examples/guarded.py --repair guided
+.\.venv\Scripts\python.exe -m experiments.repair_routes
+```
+
+- 需要含 proof 的原始规约。仅对部分正确性已证、度量检查存在反模型的单循环启动修订。无需 API 或模型。可加 --feedback 写入新 JSON、--save-proof 保存已证线索。
+- guided 从入口展开至多 --bound 步（默认 8，上限 64）。若有真实可达的度量失败转移，经 IR 重放核对后优先换度量。未找到则优先补充不变量，第二轮可联合修订。RANK_WITNESS 只推翻度量，不代表程序错误。未找到转移不代表不可达。修订后的证明均在原规约上重新检查。
+- --repair rank、strengthen、both 各尝试一个动作。fixed 依次尝试换度量、补条件、同时修改。rank-first 和 facts-first 第二轮都允许同时修改。--rounds 设 1 到 3，默认 2，超过策略动作数时提前结束。--timeout-ms 是搜索共享求解预算，初始及复核的每条义务另计。--proof-only 不重放原始 Python，仍可用 IR 核对前缀。
+- 对照脚本输出每行一个 JSON，6 个构造案例 × 7 种策略 × 2 种轮数上限。search_calls 仅计搜索，elapsed_ms 包括初始验证和复核。首轮 guided 通过 4/6，both 通过 5/6；两轮上限时均通过 5/6。数据只用于检查行为和对照设计，未测模型效果或跨题泛化。
+
 ## v3.2 · 规约写法对照与结构化反馈
 
 下面三条命令都用相同的分批函数与不等式规约。

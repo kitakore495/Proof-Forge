@@ -13,6 +13,7 @@ from .tournament import tournament
 def verify_file(argv):
     from .counterexample import diagnose
     from .feedback import Session, describe
+    from .repair import STRATEGIES, repair
     from .frontend import parse
     from .symbolic import build
     from .core import Loop
@@ -29,6 +30,9 @@ def verify_file(argv):
     search = parser.add_mutually_exclusive_group()
     search.add_argument("--auto", action="store_true", help="用整数模板合成证明线索")
     search.add_argument("--candidates", type=Path, help="复核离线 JSON 候选")
+    search.add_argument("--repair", choices=STRATEGIES,
+                        help="部分正确性已证时修订终止性证明")
+    parser.add_argument("--rounds", type=int, choices=[1, 2, 3])
     parser.add_argument("--save-proof", type=Path, help="把已证候选另存为新 TOML 文件")
     extension = parser.add_mutually_exclusive_group()
     extension.add_argument("--lift-div", action="store_true", help="从目标整除式猜测剩余工作量")
@@ -41,8 +45,12 @@ def verify_file(argv):
     if args.reuse_failures and not args.candidates:
         parser.error("--reuse-failures 需要 --candidates")
     session = Session(reuse=args.reuse_failures)
-    if args.save_proof and not (args.auto or args.candidates):
-        parser.error("--save-proof 需要 --auto 或 --candidates")
+    if args.rounds and not args.repair:
+        parser.error("--rounds 需要 --repair")
+    if args.repair and args.bound > 64:
+        parser.error("--repair 的 --bound 最大为 64")
+    if args.save_proof and not (args.auto or args.candidates or args.repair):
+        parser.error("--save-proof 需要 --auto、--candidates 或 --repair")
     if not 0 < args.timeout_ms <= 2147483647:
         parser.error("超时需为 1 到 2147483647 毫秒")
     if not 0 <= args.bound <= 1000:
@@ -53,12 +61,17 @@ def verify_file(argv):
         contract = spec.read_text(encoding="utf-8-sig")
         fn = parse(source)
         chosen = None
-        if args.auto or args.candidates:
+        repair_log = None
+        if args.auto or args.candidates or args.repair:
             from .ir import While
             from .synthesis import infer, offline
             if not any(isinstance(s, While) for s in fn.body):
                 raise ValueError("无循环函数无需合成，请直接使用 verify")
-            if args.auto:
+            if args.repair:
+                chosen, repair_log = repair(fn, contract, strategy=args.repair, steps=args.bound,
+                                            rounds=args.rounds or 2, timeout_ms=args.timeout_ms)
+                log = []
+            elif args.auto:
                 chosen, log = infer(fn, contract, args.timeout_ms, lift=args.lift_div,
                                     recover_div=args.recover_div)
             else:
@@ -83,7 +96,7 @@ def verify_file(argv):
             "proof_verdict": report.verdict, "domain": asdict(report.domain),
             "selected_failures": describe(model, report),
             "diagnosis": asdict(evidence) if evidence else None,
-            "offline_rounds": session.rounds,
+            "repair": repair_log, "offline_rounds": session.rounds,
             "offline_vc_queries": session.calls, "offline_vc_hits": session.hits,
         }
         try:
@@ -94,7 +107,15 @@ def verify_file(argv):
             return 2
         print("已保存结构化反馈：", args.feedback)
     if chosen is not None:
-        print("模板合成" if args.auto else "离线候选复查", "（忽略原有 proof）")
+        if repair_log:
+            print("终止性修订：", args.repair, "初始结论：", repair_log["original"])
+            if repair_log["probe"]:
+                print("度量诊断（只针对证明线索）：", repair_log["probe"])
+            for i, event in enumerate(repair_log["rounds"], 1):
+                print(f"  第 {i} 轮：{event['action']} -> {event.get('outcome', 'INCONCLUSIVE')}")
+            print("停止原因：", repair_log["stop"], repair_log.get("reason", ""))
+        else:
+            print("模板合成" if args.auto else "离线候选复查", "（忽略原有 proof）")
         for event in log:
             print(" ", event)
         print("本次复核的不变量：", chosen.invariant)

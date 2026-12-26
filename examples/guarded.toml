@@ -1,0 +1,7 @@
+[contract]
+requires = "old_n >= 0"
+ensures = "result == 0"
+
+[proof]
+invariant = "n >= 0"
+rank = "n"

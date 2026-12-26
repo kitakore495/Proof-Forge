@@ -1,0 +1,7 @@
+[contract]
+requires = "old_t >= 0"
+ensures = "0 <= result and result < 24 and (old_t - result) % 24 == 0"
+
+[proof]
+invariant = "t >= 0"
+rank = "t"

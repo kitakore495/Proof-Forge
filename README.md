@@ -1,5 +1,24 @@
 # Proof Forge · 证明工坊
 
+## v3.8 · 只差退出条件时，怎样补全证明？
+
+离线演示。第一条命令展示退出反模型，第二条尝试从常量步长推导额外约束，第三条独立复核。输出文件必须尚不存在。
+
+```powershell
+.\.venv\Scripts\python.exe -m proof_forge.strengthen examples/clock.py examples/clock_weak.toml
+.\.venv\Scripts\python.exe -m proof_forge.stride examples/clock.py examples/clock_weak.toml --save clock_checked.toml
+.\.venv\Scripts\python.exe -m proof_forge verify examples/clock.py --spec clock_checked.toml --proof-only
+.\.venv\Scripts\python.exe -m experiments.exit_report experiments/exit_samples.jsonl
+```
+
+strengthen 也可用 --add "(t - old_t) % 24 == 0" 手工补强，配合 --save 只导出已证结果。仅接受非空输入域、退出检查为 sat 且另外四项均为 unsat 的初始证明。保留原规约、不变量和度量，增加一个合取项后重新检查所有义务。失败的退出状态可能不可达。
+
+**预先设定的实验**。12 个新构造程序，DeepSeek Flash 温度 0.6，每题先请求一次。4 题直接证明，3 题只有退出义务失败，5 题还有其他失败。对符合条件的每题执行四次独立请求，随机顺序，每种策略一次。原题重试和等价改写生成完整线索，另外两组保留原线索，分别在有无退出反模型时请求一条补充约束。全部按原始规约判分。四组各修复 0/3，传统单子句模板修复 1/3。共 24 次请求、4706 token。仅三题进入对照，不足以判断反模型反馈普遍无效。
+
+**看过结果后的探索**。stride 仅在符号化单步差值化简为整数常量、初值为常数或原始参数时推断关系。步长为零就猜变量保持初值，绝对步长大于一就猜变化量可被步长整除。过滤无法排除已知反模型的候选，再全量复核。对上述三题修复 3/3，不能计入预设对照或视为盲测成绩。
+
+experiments.exit_study --replay experiments/exit_samples.jsonl 可逐题检查原实验，回放时验证留存的退出赋值确实违反原义务。重新采集用 python -m experiments.exit_study --capture ../new-exit.jsonl，需 DEEPSEEK_API_KEY，最多 60 次付费调用，不会覆盖已有文件。
+
 ## v3.7 · 等价改写能超过重复采样吗？
 
 ```powershell

@@ -1,0 +1,3 @@
+[contract]
+requires = "old_n >= 0"
+ensures = "result == (2 * old_n + 2) % 5"

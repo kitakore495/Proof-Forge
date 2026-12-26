@@ -1,0 +1,6 @@
+[
+  {
+    "invariant": "n >= 0 and p == (2 * (old_n - n) + 2) % 5",
+    "rank": "n"
+  }
+]

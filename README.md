@@ -2,26 +2,57 @@
 
 把一段受限 Python 函数和人工确认的规约交给验证器。程序先从 AST 构建整数状态转移，尝试寻找循环不变量和终止度量，再由 Z3 独立检查。线索可以来自模板、离线模型回答或人工。验证失败时，系统尝试重放实际错误输入。
 
-## 先跑三个例子
+## v3.11 · 一个入口检查程序
 
-在仓库根目录运行。首次使用需要 Python 3.12 或 3.13 和依赖。以下演示不需要 API。
+首次安装需要 Python 3.12 或 3.13。在仓库根目录执行以下命令，前三个例子不联网。
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 $py = '.\.venv\Scripts\python.exe'
-& $py -m proof_forge verify examples/halve.py --auto --affine
-& $py -m proof_forge verify examples/tournament_bug.py --spec examples/tournament_contract.toml --auto --affine
-& $py -m proof_forge verify examples/clock.py --spec examples/clock_weak.toml
+& $py -m proof_forge check examples/halve.py
+& $py -m proof_forge check examples/tournament_bug.py --spec examples/tournament_contract.toml
+& $py -m proof_forge check examples/rotate.py
 ```
 
-| 结果 | 例子 | 对用户意味着什么 |
-|---|---|---|
-| PROVED · 0 | 每消耗 2 个单位获得 3 分 | 在建模假设下，对所有合法输入，函数终止并满足给定规约 |
-| DISPROVED · 3 | 淘汰赛把奇数支队伍向下取整 | 输入 3 时实际返回 1，规约要求 2。原程序和中间表示都重放了错误 |
-| UNKNOWN · 1 | 时钟只给了非负性 | 已证终止，缺少同余关系。有限搜索没有找到程序错误，无法下正确性结论 |
+| 结论和退出码 | 怎么理解 |
+|---|---|
+| PROVED · 0 | 合法输入下功能与终止性都已证。halve 每消耗两个单位获得三分 |
+| DISPROVED · 3 | 淘汰赛输入 3，原 Python 与中间表示都返回 1，规约要求 2 |
+| UNKNOWN · 1 | 如 rotate 的终止性已证，但目前无法推出最终位置。超时也保留未知 |
+| 输入或检查错误 · 2 | 查看前置条件、输入语法、文件路径或重放冲突 |
 
-非法输入、空前提或检查异常请见诊断和退出码 2。--verbose 查看中间表示和验证条件。--proof-only 关闭反例搜索及重放。--save-proof 可把自动生成且已通过的线索保存到新 TOML 文件，供 verify --spec 重新验证。
+### 检查自己的函数
+
+把一个函数存成 solve.py，并在同目录写 solve.toml。以下示例适用于参数名为 n、每两件兑换三分的函数。old_n 表示最初的参数，result 是返回值。规约需要人确认。
+
+```toml
+[contract]
+requires = "old_n >= 0"
+ensures = "result == 3 * (old_n // 2)"
+```
+
+```powershell
+& $py -m proof_forge check solve.py --json report.json --save-proof checked.toml
+& $py -m proof_forge verify solve.py --spec checked.toml --proof-only
+```
+
+--spec 可另指定规约。--json 保存各阶段、失败义务、反例轨迹和耗时。仅 PROVED 会写出 --save-proof 指定的文件，验证时仍需重新检查。输出路径不可覆盖。--budget-ms 默认 15000，涵盖工作进程启动、求解、重放和可选请求。父进程启动与文件读写另计。--bound 默认 8，只限制反例搜索深度。
+
+### 看一条额外线索怎样改变结论
+
+```powershell
+& $py -m proof_forge check examples/rotate.py --candidates examples/rotate_candidates.json
+& $py -m proof_forge check examples/stairs.py --candidates examples/stairs_candidates.json
+& $py -m proof_forge check examples/clock.py --spec examples/clock_weak.toml
+```
+
+rotate 和 stairs 使用 v3.8 存档的首条候选。前者补上循环位置和执行次数的关系，后者还需本地补上参数未改变的条件。clock 的手写线索会自动增加模 24 的约束。旧命令 verify 仍能单独测试原始线索。
+
+check 先检查已有线索，尝试仿射等式、真实反例重放、整除和其他模板。只差退出条件时尝试步长或模板补强，只有终止性缺口时尝试更换度量。先完成证明或重放出错误就停止。不会把不同候选的部分结果拼成完整证明。
+
+可选 --deepseek 与 --candidates 互斥。仅在本地未解决时，前者允许向 DeepSeek 官方接口发送去除注释的程序和规约，至多一次付费请求。标识符与常量仍会发送，请只使用获准外发的代码。优先读取 DEEPSEEK_API_KEY，Windows 可回退到当前账户的本机加密配置。外部回答仅作证明候选，不执行。接口异常或无效回答不构成反例。
+
 
 ## 能力和边界
 

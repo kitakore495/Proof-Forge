@@ -5,11 +5,11 @@ import json
 import os
 from pathlib import Path
 from time import perf_counter
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 from proof_forge.crosscheck import compare
 from proof_forge.frontend import parse
-from proof_forge.synthesis import contract_only
+from proof_forge.provider import prompt, request as propose
 
 TASKS = {
     "debit": ("""def debit(n, credit):
@@ -57,29 +57,12 @@ def contracts(task):
     return [f'[contract]\nrequires = "{pre}"\nensures = "{g}"\n' for g in goals]
 
 
-def prompt(source, spec):
-    return ("Give one inductive loop invariant and nonnegative strictly decreasing "
-            "integer rank at guarded loop heads. Return only JSON like "
-            '{"invariant":"x >= 0","rank":"x"}. Use Python expressions over loop-head '
-            "variables and old_ arguments. Allow and/or/not, single comparisons, "
-            "+, -, constant multiplication, // and % by positive literals. No calls.\n"
-            + source + "\n" + contract_only(spec))
-
-
 def digest(message):
     return hashlib.sha256(message.encode()).hexdigest()
 
 
 def request(message, key, *, temperature=0):
-    body = dict(model="deepseek-flash", messages=[dict(role="user", content=message)],
-                response_format={"type": "json_object"}, max_tokens=1024,
-                thinking={"type": "disabled"}, temperature=temperature)
-    req = Request("https://api.deepseek.com/chat/completions", json.dumps(body).encode(),
-                  {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
-    with urlopen(req, timeout=60) as response:
-        data = json.load(response)
-    return dict(model=data["model"], usage=data.get("usage"),
-                content=data["choices"][0]["message"]["content"])
+    return propose(message, key, temperature=temperature, opener=urlopen)
 
 
 def capture(path, tasks=None):

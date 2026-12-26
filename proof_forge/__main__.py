@@ -147,6 +147,9 @@ def verify_file(argv):
 def main():
     if not sys.stdout.isatty():
         sys.stdout.reconfigure(encoding='utf-8')
+    if sys.argv[1:2] == ["check"]:
+        from .check_cli import main as check_main
+        return check_main(sys.argv[2:])
     if sys.argv[1:2] == ["compare"]:
         from .crosscheck import main as compare_main
         return compare_main(sys.argv[2:])
@@ -155,7 +158,7 @@ def main():
     if sys.argv[1:2] == ["inspect"]:
         from .inspect_cli import inspect
         return inspect(sys.argv[2:])
-    parser = argparse.ArgumentParser(description="Proof Forge | 力扣 1688 手写整数模型",
+    parser = argparse.ArgumentParser(description="Proof Forge | 推荐使用 python -m proof_forge check 文件.py。无参数运行力扣 1688 演示",
                                      epilog="交叉验证：compare --help | 源码验证：verify --help | 查看 IR：inspect --help")
     parser.add_argument("--case", choices=["correct", "weak", "flat", "empty"], default="correct")
     parser.add_argument("--timeout-ms", type=int, default=5000, help="每项独立的超时上限")

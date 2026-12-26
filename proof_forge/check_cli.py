@@ -1,0 +1,174 @@
+"""Bounded, offline-by-default check command."""
+import argparse
+import ast
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from time import monotonic
+
+import z3
+
+from .pipeline import analyze
+
+
+CODES = {"PROVED": 0, "UNKNOWN": 1, "INVALID_SPEC": 2, "CHECK_ERROR": 2,
+         "INPUT_ERROR": 2, "DISPROVED": 3}
+LABELS = {"direct": "直接验证", "supplied": "手写线索", "affine": "仿射等式",
+          "recover_div": "整除恢复", "balance": "变化量", "base": "基础模板",
+          "lift": "剩余工作量", "stride": "固定步长", "template": "模板补强",
+          "rank": "修订度量", "deepseek": "DeepSeek", "replay": "反例搜索"}
+ADVICE = {
+    "init": "候选遗漏了合法初态，请检查初值和不变量。",
+    "preserve": "执行一步后不变量可能失效，请对照更新顺序和边界。",
+    "exit": "退出时推不出目标，请检查循环变量与原输入之间缺少的关系。",
+    "lower_bound": "度量在循环执行前可能为负，请补充下界或换一个度量。",
+    "decrease": "度量可能没有严格减少，请检查每个分支是否都在推进。",
+    "return": "返回值可能违反规约，请检查重放信息。",
+}
+
+
+def worker():
+    def send(result, final=False):
+        print(json.dumps(dict(final=final, data=result)), flush=True)
+
+    try:
+        job = json.load(sys.stdin.buffer)
+        result = analyze(**job, progress=send)
+    except (ValueError, SyntaxError, RecursionError) as exc:
+        result = dict(status="INPUT_ERROR", reason=str(exc))
+    except z3.Z3Exception:
+        result = dict(status="CHECK_ERROR", reason="Z3 无法完成检查")
+    send(result, True)
+
+
+def bounded(job):
+    # A single deadline covers startup, repeated solver calls, replay and optional HTTP.
+    start = monotonic()
+    env = os.environ.copy()
+    env.pop("GEMINI_API_KEY", None)
+    if not job["deepseek"]:
+        env.pop("DEEPSEEK_API_KEY", None)
+    try:
+        p = subprocess.run([sys.executable, "-m", "proof_forge.check_cli"],
+                           input=json.dumps(job).encode(), capture_output=True,
+                           env=env, timeout=job["budget_ms"] / 1000)
+        if p.returncode:
+            return dict(status="CHECK_ERROR", reason="验证进程异常退出")
+        last = json.loads(p.stdout.splitlines()[-1])
+        if not last["final"]:
+            return dict(status="CHECK_ERROR", reason="验证报告不完整")
+        result = last["data"]
+    except subprocess.TimeoutExpired as exc:
+        result = dict(steps=[], budget_ms=job["budget_ms"])
+        for line in reversed((exc.stdout or b"").splitlines()):
+            try:
+                result = json.loads(line)["data"]
+                break
+            except (ValueError, KeyError):
+                continue
+        result.update(status="UNKNOWN", timeout=True)
+        result.pop("proof", None)
+    result["elapsed_ms"] = round((monotonic() - start) * 1000)
+    return result
+
+
+def explain(data):
+    status = data["status"]
+    selected = data.get("selected")
+    evidence = data.get("evidence") or {}
+    lines = [f"{data.get('function', 'Proof Forge')} | {status} | {data.get('elapsed_ms', 0)} ms"]
+    if "reason" in data:
+        lines.append(data["reason"])
+    if data.get("timeout"):
+        lines.append("总时间预算耗尽，未完成检查。可提高 --budget-ms。")
+    elif status == "INVALID_SPEC":
+        lines.append("不存在满足前置条件的输入，请检查 requires。")
+    elif status == "DISPROVED":
+        args = ", ".join(map(str, evidence["inputs"]))
+        lines.append(f"已重放 {data['function']}({args})，Python 和中间表示均返回 {evidence['actual']}。")
+        lines.append("违反要求 " + data["contract"]["ensures"])
+        if evidence["expected"] is not None:
+            lines.append(f"规约期望 {evidence['expected']}，执行循环 {evidence['depth']} 轮。")
+    elif status == "CHECK_ERROR" and evidence:
+        lines.append("重放异常，停止判断。 " + evidence["status"] + " " + evidence["detail"])
+    elif selected:
+        method = " + ".join(LABELS.get(k, k) for k in selected["method"].split("+"))
+        lines.append("采用线索  " + method)
+        if selected["invariant"]:
+            inv = ast.unparse(ast.parse(selected["invariant"].strip(), mode="eval"))
+            lines.extend(["不变量  " + inv, "终止度量  " + selected["rank"]])
+        lines.append("功能  " + ("已证" if selected["partial"] else "未证") +
+                     "    终止  " + ("已证" if selected["termination"] else "未证"))
+        if status == "PROVED":
+            lines.append("所有满足前置条件的整数输入均符合该规约。")
+        else:
+            if selected["domain"] != "sat":
+                lines.append("输入域检查未完成，无法确认存在合法输入。")
+            for f in selected["failures"]:
+                if f["status"] != "sat":
+                    lines.append(f"{f['obligation']} 求解未决  {f['status']}")
+                    continue
+                lines.append(ADVICE[f["obligation"]])
+                if "before" in f:
+                    lines.append(f"局部反模型（未确认可达）  {f['inputs']}  {f['before']}")
+            if evidence.get("status") == "NO_WITNESS":
+                lines.append(f"至多 {evidence['depth']} 轮未找到真实错误，仍不能据此证明正确。")
+            elif evidence:
+                lines.append("反例检查未完成  " + evidence["status"])
+    for step in data.get("steps", []):
+        if step["status"] in ("INVALID", "NO_KEY", "CONFIG_ERROR", "PROVIDER_ERROR"):
+            reason = step.get("reason", "")
+            lines.append(f"{step['method']}  {step['status']} {reason}，外部候选不可用。")
+    if data.get("api_calls"):
+        lines.append("DeepSeek 请求 1 次，token 用量 " +
+                     str((data.get("usage") or {}).get("total_tokens", "未返回")))
+    return "\n".join(lines)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(prog="python -m proof_forge check",
+                                     description="一键验证整数函数，默认离线。")
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--spec", type=Path, help="默认同名 .toml")
+    parser.add_argument("--bound", type=int, default=8, help="反例搜索最多循环轮数，默认 8")
+    parser.add_argument("--budget-ms", type=int, default=15000, help="总检查预算，默认 15000 毫秒")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--candidates", type=Path, help="本地方法未证时尝试离线候选 JSON")
+    group.add_argument("--deepseek", action="store_true",
+                       help="本地未证时允许向 DeepSeek 发送程序和规约，至多一次付费请求")
+    parser.add_argument("--json", type=Path, help="把检查过程写入新 JSON 文件")
+    parser.add_argument("--save-proof", type=Path, help="仅在证明通过时写入新 TOML 文件")
+    args = parser.parse_args(argv)
+    if not 0 <= args.bound <= 1000 or not 1 <= args.budget_ms <= 3600000:
+        parser.error("要求 0 ≤ bound ≤ 1000 且 1 ≤ budget-ms ≤ 3600000")
+    try:
+        outputs = [p.resolve() for p in (args.json, args.save_proof) if p]
+        if len(outputs) != len(set(outputs)) or any(p.exists() for p in outputs):
+            raise ValueError("输出路径必须不同，且不能覆盖已有文件")
+        spec = args.spec or args.file.with_suffix(".toml")
+        if not spec.is_file():
+            raise ValueError(f"找不到 {spec}。请提供同名 TOML 或 --spec，参考 examples/halve.toml。")
+        job = dict(source=args.file.read_text(encoding="utf-8-sig"),
+                   spec=spec.read_text(encoding="utf-8-sig"), bound=args.bound,
+                   budget_ms=args.budget_ms, deepseek=args.deepseek,
+                   candidates=args.candidates.read_text(encoding="utf-8-sig") if args.candidates else None)
+        data = bounded(job)
+        print(explain(data))
+        if args.json:
+            with args.json.open("x", encoding="utf8") as out:
+                json.dump(data, out, ensure_ascii=False, indent=2)
+            print("报告  " + str(args.json))
+        if args.save_proof and data["status"] == "PROVED":
+            with args.save_proof.open("x", encoding="utf8") as out:
+                out.write(data["proof"])
+            print("证明线索  " + str(args.save_proof))
+        return CODES[data["status"]]
+    except (ValueError, OSError) as exc:
+        print("INPUT_ERROR |", exc)
+        return 2
+
+
+if __name__ == "__main__":
+    worker()

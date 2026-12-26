@@ -70,10 +70,10 @@ def digest(message):
     return hashlib.sha256(message.encode()).hexdigest()
 
 
-def request(message, key):
+def request(message, key, *, temperature=0):
     body = dict(model="deepseek-flash", messages=[dict(role="user", content=message)],
                 response_format={"type": "json_object"}, max_tokens=1024,
-                thinking={"type": "disabled"}, temperature=0)
+                thinking={"type": "disabled"}, temperature=temperature)
     req = Request("https://api.deepseek.com/chat/completions", json.dumps(body).encode(),
                   {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
     with urlopen(req, timeout=60) as response:

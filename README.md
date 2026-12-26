@@ -1,5 +1,26 @@
 # Proof Forge · 证明工坊
 
+## v3.7 · 等价改写能超过重复采样吗？
+
+```powershell
+.\.venv\Scripts\python.exe -m experiments.budget_report experiments/budget_samples.jsonl
+.\.venv\Scripts\python.exe -m experiments.budget --replay experiments/budget_samples.jsonl
+```
+
+第一条输出汇总，第二条逐题复核。只读仓库内的 48 条响应，不用密钥。测试用 python -m unittest discover -s tests。单独采集可用 python -m experiments.budget --capture ../new-run.jsonl，需要 DEEPSEEK_API_KEY，会发起最多 48 次付费请求。
+
+固定 8 个新构造程序，按线性、整除、边界、周期四类各取两题。每题的两种人工规约先经 Z3 等价检查。AA 和 BB 各重复一种写法，AB 各问一次。各组独立请求，不共享样本，随机顺序种子 3701，deepseek-flash 温度 0.6，每次最多 1024 输出 token。每组每题两次，任一候选对两份要求都能证明功能正确性及终止性就记一分。失败和无效回答均占用名额。完整数据才汇总。
+
+| 策略 | 通过题数 | 总 token |
+|---|---:|---:|
+| AA | 5/8 | 3136 |
+| BB | 4/8 | 3231 |
+| AB | 4/8 | 3203 |
+
+预设主指标为 AB 通过率减去 AA 和 BB 通过率的均值，本次为 −6.25 个百分点。AB 相对 BB 多解 spend、少解 week，相对 AA 少解 relay。48 条中 20 条通过，26 条未证，2 条语法不支持。26 条未证中 21 条在退出义务上失败，其他义务也可能同时失败。完整报告列出每组失败类型与程序族。调用次数相同，token 数不同。
+
+本轮没有观察到改写带来的总体提升。只测了一个模型，每个程序每组一次试验，程序与开发题存在相似结构，不能把这一结果外推到其他任务。v3.6 的温度和指标不同，不能直接纵向比较。
+
 ## v3.6 · 真实模型单次提议与跨规约迁移
 
 在仓库根目录执行以下命令即可离线复核。pilot.jsonl 保存本轮 12 条模型响应与用量，不需要联网。--save 可选，要求目录尚不存在。

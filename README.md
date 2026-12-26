@@ -1,5 +1,40 @@
 # Proof Forge · 证明工坊
 
+## v2.0 · 从 Python 源码生成验证条件
+
+从项目根目录执行以下命令。首次使用先按下文安装依赖，建议 Python 3.13。
+
+```powershell
+.\.venv\Scripts\python.exe -m proof_forge verify examples/tournament.py --verbose
+.\.venv\Scripts\python.exe -m proof_forge verify examples/batches.py
+.\.venv\Scripts\python.exe -m proof_forge verify examples/round_up.py
+.\.venv\Scripts\python.exe -m proof_forge verify examples/tournament.py --spec examples/tournament_weak.toml
+```
+
+前三项预期为 PROVED。最后一项删去了守恒关系，退出义务会有局部反模型，终止性仍已证，整体 UNKNOWN。只读取源码和规约，不运行用户 Python。每次求解的预算可通过 --timeout-ms 设置，默认 5000 毫秒。退出码依次为成功 0、未知 1、输入错误或空前提 2。
+
+### 如何验证自己的函数
+
+使用下文 v1.1 的语法子集，在函数文件旁放同名 TOML。也可用 --spec 指定另一份。例如 matches(n) 对应以下内容。
+
+```toml
+[contract]
+requires = "old_n >= 1"
+ensures = "result == old_n - 1"
+
+[proof]
+invariant = "n >= 1 and total + n == old_n"
+rank = "n - 1"
+```
+
+- contract 是人工确认的目标。requires 仅引用 old_ 加原形参名，ensures 另可引用 result。无条件限制可写 0 == 0。只有非空输入域才能证明。请检查后置条件是否完整表达了需求。
+- 有循环必须给出 proof，无循环应省略。invariant 和 rank 可以引用原始输入和循环头已定义变量，不允许当前变量与输入快照同名。整数度量要求进入循环时非负且每次迭代严格下降。
+- 表达式与源码用相同的整数、比较与逻辑子集。规约仅按表达式解析，不支持函数调用。TOML 字段必须精确匹配。循环内首次赋值的临时变量不属于循环头状态。
+- symbolic.py 依次符号执行循环前缀、单次循环体和退出后的语句，分支用 Z3 If 合并。core.py 分别检查五个循环义务。无循环时只检查前提能否推出返回目标，终止性来自受限语法。--verbose 可查看代入结果和每项命题。
+- 验证基于数学整数、总定义运算和受信任的翻译，忽略实际资源耗尽。手写与自动模型等价测试只覆盖淘汰赛一例。尚无原程序反例重放与 AI 推断。
+
+## 旧版入口与语法范围
+
 **v1.1** 增加 Python 子集前端。读取文件后展示带行号的结构化中间表示（IR），可选用具体输入执行。下面的命令在项目根目录运行，首次安装见后文。
 
 ```powershell

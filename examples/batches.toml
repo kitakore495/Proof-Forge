@@ -1,0 +1,7 @@
+[contract]
+requires = "old_n >= 0"
+ensures = "result == (old_n + 2) // 3"
+
+[proof]
+invariant = "n >= 0 and count + (n + 2) // 3 == (old_n + 2) // 3"
+rank = "n"

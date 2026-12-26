@@ -11,6 +11,15 @@ from z3.z3util import get_vars
 
 
 @dataclass(frozen=True)
+class Direct:
+    pre: z3.BoolRef
+    post: z3.BoolRef
+
+    def obligations(self):
+        return {"return": z3.Implies(self.pre, self.post)}
+
+
+@dataclass(frozen=True)
 class Loop:
     inputs: tuple[z3.ArithRef, ...]
     state: tuple[z3.ArithRef, ...]
@@ -92,10 +101,15 @@ class Report:
 
     @property
     def partial(self):
+        if "return" in self.checks:
+            return self.proved("return")
         return self.proved("init", "preserve", "exit")
 
     @property
     def termination(self):
+        if "return" in self.checks:
+            # Straight-line blocks contain only total expressions and finite branches.
+            return self.domain.status == "sat"
         # The rank proof relies on the invariant being inductive too.
         return self.proved("init", "preserve", "lower_bound", "decrease")
 
@@ -106,7 +120,7 @@ class Report:
         return "PROVED" if self.partial and self.termination else "UNKNOWN"
 
 
-def verify(loop: Loop, timeout_ms: int = 5000,
+def verify(loop: Loop | Direct, timeout_ms: int = 5000,
            solve: Callable[[z3.BoolRef, int], Check] = query) -> Report:
     if timeout_ms <= 0:
         raise ValueError("timeout_ms must be positive")

@@ -115,14 +115,22 @@ def templates(sys):
             yield x - y >= diff
 
 
-def search(sys, extra=None, ms=5000):
+def search(sys, extra=None, ms=5000, *, affine=False):
+    budget = Budget(ms)
+    linear = []
+    stopped = None
     pool = list(templates(sys))
+    if affine:
+        from .affine import system_candidates
+        try:
+            predicates, linear = system_candidates(sys, budget.check)
+            pool.extend(predicates)
+        except Stop as exc:
+            stopped = str(exc)
     if extra is not None:
         pool.extend(atoms(extra))
     pool = list({v.sexpr(): v for v in pool}.values())
     size = len(pool)
-    budget = Budget(ms)
-    stopped = None
     try:
         for step in (False, True):
             while pool:
@@ -139,4 +147,6 @@ def search(sys, extra=None, ms=5000):
     except Stop as exc:
         stopped = str(exc)
     result = verify(sys, z3.And(*pool) if pool else z3.BoolVal(True), ms)
+    if affine:
+        result["affine"] = linear
     return dict(result, initial=size, kept=len(pool), stopped=stopped, calls=budget.calls)

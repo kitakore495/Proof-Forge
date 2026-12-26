@@ -35,13 +35,14 @@ def verify_file(argv):
     parser.add_argument("--rounds", type=int, choices=[1, 2, 3])
     parser.add_argument("--save-proof", type=Path, help="把已证候选另存为新 TOML 文件")
     extension = parser.add_mutually_exclusive_group()
+    extension.add_argument("--affine", action="store_true", help="推断整数变量之间的仿射等式")
     extension.add_argument("--balance", action="store_true", help="搜索成对变量的变化量守恒式")
     extension.add_argument("--lift-div", action="store_true", help="从目标整除式猜测剩余工作量")
     extension.add_argument("--recover-div", action="store_true", help="验证等价整除表达式并生成候选")
     parser.add_argument("--reuse-failures", action="store_true", help="在本批候选内复用局部反模型")
     parser.add_argument("--feedback", type=Path, help="另存结构化检查反馈 JSON")
     args = parser.parse_args(argv)
-    if (args.lift_div or args.recover_div or args.balance) and not args.auto:
+    if (args.lift_div or args.recover_div or args.balance or args.affine) and not args.auto:
         parser.error("模板扩展需要 --auto")
     if args.reuse_failures and not args.candidates:
         parser.error("--reuse-failures 需要 --candidates")
@@ -74,7 +75,8 @@ def verify_file(argv):
                 log = []
             elif args.auto:
                 chosen, log = infer(fn, contract, args.timeout_ms, lift=args.lift_div,
-                                    recover_div=args.recover_div, balance=args.balance)
+                                    recover_div=args.recover_div, balance=args.balance,
+                                    affine=args.affine)
             else:
                 raw = args.candidates.read_text(encoding="utf-8-sig")
                 chosen, log = offline(fn, contract, raw, args.timeout_ms, session=session)

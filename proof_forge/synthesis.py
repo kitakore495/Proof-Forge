@@ -171,7 +171,7 @@ class BudgetStop(Exception):
     pass
 
 
-def infer(fn, text, timeout_ms=5000, *, lift=False, recover_div=False, balance=False):
+def infer(fn, text, timeout_ms=5000, *, lift=False, recover_div=False, balance=False, affine=False):
     contract = contract_only(text)
     seed = attempt(fn, contract, "0 == 0", "0", timeout_ms)
     if seed.report.domain.status != "sat":
@@ -215,6 +215,13 @@ def infer(fn, text, timeout_ms=5000, *, lift=False, recover_div=False, balance=F
             extras = list(dict.fromkeys(islice(remaining_work(hints, names, old), 16)))
         if balance:
             extras.extend(islice(balances(fn, model), 32))
+        if affine:
+            from .affine import loop_candidates
+            if len(model.state + model.inputs) > 32:
+                log.append("仿射推断超过 32 个变量，退回基础模板")
+            else:
+                extras.extend(loop_candidates(model, check))
+                log.append("仿射等式：" + ("；".join(extras) or "未找到"))
         base = list(islice(templates(names, old), 64 - len(extras)))
         pool = {s: formula({"invariant": s}, "invariant", env) for s in base + extras}
         log.append(f"模板池：{len(pool)} 条（上限 64，扩展 {len(extras)} 条）")

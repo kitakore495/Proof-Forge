@@ -19,12 +19,22 @@ GOALS = {
     "nonempty": "非空整数列表，返回最大连续子数组和，必须选至少一个元素",
     "segment": "整数列表，返回最大连续子数组和，允许空段，空段和为 0",
 }
-EMPTY = {"sum", "segment"}
+GAPS = {f"gap{k}": k for k in range(4)}
+GOALS.update({key: f"一行整数（可为空），选中两项之间至少跳过 {k} 项，"
+                    "求选中项的最大总和，可以一项也不选，得 0"
+              for key, k in GAPS.items()})
+EMPTY = {"sum", "segment", *GAPS}
 
 
 def expected(kind, xs):
     if not xs and kind not in EMPTY:
         raise ValueError("这个目标要求非空列表")
+    if kind in GAPS:
+        # Independent oracle: group choices by their last selected index.
+        ends = []
+        for i, value in enumerate(xs):
+            ends.append(value + max([0] + ends[:max(0, i - GAPS[kind])]))
+        return max([0] + ends)
     if kind == "profit":
         return max([0] + [b - a for i, a in enumerate(xs) for b in xs[i+1:]])
     if kind == "nonempty":
@@ -40,12 +50,16 @@ def expected(kind, xs):
 
 def initial_reference(kind, first):
     zero = z3.IntVal(0)
+    if kind in GAPS:
+        return (zero,) * (GAPS[kind] + 1)
     return {"profit": (first, zero), "maximum": (first,), "sum": (zero,),
             "segment": (zero, zero), "nonempty": (first, first)}[kind]
 
 
 def reference(kind, prev, x):
     high = lambda a, b: z3.If(a > b, a, b)
+    if kind in GAPS:
+        return (*prev[1:], high(prev[-1], prev[0] + x))
     if kind == "profit":
         low, best = prev
         return z3.If(x < low, x, low), high(best, x - low)
@@ -55,6 +69,32 @@ def reference(kind, prev, x):
         return (prev[0] + x,)
     tail = high(x if kind == "nonempty" else 0, prev[0] + x)
     return tail, high(prev[1], tail)
+
+
+class ParallelAssignments(ast.NodeTransformer):
+    """Evaluate all scalar right-hand sides before updating any user name."""
+
+    def __init__(self, fn):
+        self.used = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+        self.used.update(a.arg for a in fn.args.args)
+
+    def visit_Assign(self, node):
+        if (len(node.targets) != 1 or not isinstance(node.targets[0], ast.Tuple)
+                or not isinstance(node.value, ast.Tuple)):
+            return node
+        targets, values = node.targets[0].elts, node.value.elts
+        if (not targets or len(targets) != len(values)
+                or not all(isinstance(t, ast.Name) for t in targets)):
+            raise ValueError("同时赋值需要等长的变量名和整数表达式")
+        before, after = [], []
+        for target, value in zip(targets, values):
+            temp = "_pf_tmp"
+            while temp in self.used:
+                temp += "_"
+            self.used.add(temp)
+            before.append(ast.Assign([ast.Name(temp, ast.Store())], value))
+            after.append(ast.Assign([target], ast.Name(temp, ast.Load())))
+        return [ast.fix_missing_locations(ast.copy_location(s, node)) for s in before + after]
 
 
 class ExtremumAssignments(ast.NodeTransformer):
@@ -96,7 +136,18 @@ def parse_scan(source, kind):
            for n in ast.walk(fn)):
         raise ValueError("不能覆盖输入列表")
     initial = {}
+    setup = []
     for stmt in fn.body[:-2]:
+        if (isinstance(stmt, ast.Assign) and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Tuple) and isinstance(stmt.value, ast.Tuple)):
+            lhs, rhs = stmt.targets[0].elts, stmt.value.elts
+            if (not lhs or len(lhs) != len(rhs)
+                    or not all(isinstance(x, ast.Constant) and type(x.value) is int for x in rhs)):
+                raise ValueError("循环前同时初始化只允许等长的整数常量")
+            setup.extend(ast.Assign([a], b) for a, b in zip(lhs, rhs))
+        else:
+            setup.append(stmt)
+    for stmt in setup:
         if (not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1
                 or not isinstance(stmt.targets[0], ast.Name) or stmt.targets[0].id == item
                 or stmt.targets[0].id in initial):
@@ -113,6 +164,7 @@ def parse_scan(source, kind):
         initial[stmt.targets[0].id] = expr
     bound_names = {arr, fn.name} | {n.id for n in ast.walk(fn)
                                     if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    ParallelAssignments(fn).visit(loop)
     if bound_names.isdisjoint({"min", "max"}):
         ExtremumAssignments().visit(loop)
     body, _ = block(loop.body, set(initial) | {item})
@@ -155,6 +207,9 @@ def analyze_scan(source, spec, bound):
         def relation(env, ref):
             facts = [env[k] == v for k, v in zip(keys, ref)]
             # Strengthening is checked in both base and induction obligations.
+            if kind in GAPS:
+                facts.append(ref[0] >= 0)
+                facts.extend(a <= b for a, b in zip(ref, ref[1:]))
             if kind == "segment":
                 facts.append(ref[0] >= 0)
             if kind in ("profit", "segment"):

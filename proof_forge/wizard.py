@@ -6,7 +6,7 @@ import re
 import sys
 
 from .frontend import parse
-from .sequence import EMPTY, GOALS, expected, parse_scan
+from .sequence import EMPTY, GAPS, GOALS, expected, parse_scan
 
 OPTIONS = {
     "一次买卖股票的最大利润": "profit",
@@ -15,6 +15,7 @@ OPTIONS = {
     "最大值": "maximum",
     "求和": "sum",
 }
+OPTIONS.update({f"至少跳过{k}项的最大总和": key for key, k in GAPS.items()})
 MENU = [*OPTIONS, "每页 K 条", "每 K 个得 V 分", "除以 K 的余数", "单败淘汰赛场数"]
 
 
@@ -55,6 +56,8 @@ def draft(source, goal):
     if kind:
         name, *_ = parse_scan(source, kind)
         samples = [[-5, -2], [7, 1, 5, 3, 6, 4], [5, 2], [3]]
+        if kind in GAPS:
+            samples = [[-5, -2], [5, 6], [5, 1, 5], [5, 1, 1, 5], [2, 7, 9, 3, 1]]
         if kind in EMPTY:
             samples.insert(0, [])
         def oracle(xs):
@@ -98,30 +101,51 @@ def draft(source, goal):
     return fn.name, desc, spec, sorted({minimum, k-1, k, k+1}), oracle
 
 
+def preview(name, description, samples, oracle, examples):
+    lines = []
+    lines.append("请核对题意  " + description)
+    lines.append("以下是题目要求的答案，尚未运行你的解法。")
+    for sample in samples:
+        lines.append(f"  {name}({sample}) → {oracle(sample)}")
+    for example in examples:
+        left, _, right = example.partition("=")
+        wanted = json.loads(right)
+        answer = oracle(json.loads(left))
+        if type(wanted) is not int or wanted != answer:
+            raise ValueError(f"样例冲突  {example}，所选目标要求 {answer}。请重新选择题意")
+        lines.append("样例一致  " + example)
+    return "\n".join(lines)
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="python -m proof_forge spec",
-                                     description="离线中文规约向导，省略 --goal 使用菜单")
+                                     description="默认离线，--problem 将题面发给 DeepSeek")
     parser.add_argument("file", type=Path)
-    parser.add_argument("--goal", help="、".join(MENU))
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--problem", help="仅发送题面给 DeepSeek，预览后需交互确认")
+    group.add_argument("--goal", help="、".join(MENU))
     parser.add_argument("--out", type=Path)
     parser.add_argument("--example", action="append", default=[], help="可重复，例如 '[7,1,5]=4'")
     parser.add_argument("--confirm", action="store_true", help="明确确认目标并新建文件")
     args = parser.parse_args(argv)
     try:
         source = args.file.read_text(encoding="utf-8-sig")
-        name, description, spec, samples, oracle = draft(source, args.goal or choose(args.example))
-        print("请核对题意  " + description)
-        print("以下是题目要求的答案，尚未运行你的解法。")
-        for sample in samples:
-            print(f"  {name}({sample}) → {oracle(sample)}")
-        for example in args.example:
-            left, _, right = example.partition("=")
-            wanted = json.loads(right)
-            answer = oracle(json.loads(left))
-            if type(wanted) is not int or wanted != answer:
-                raise ValueError(f"样例冲突  {example}，所选目标要求 {answer}。请重新选择题意")
-            print("样例一致  " + example)
-        print(spec)
+        goal, examples = args.goal, args.example
+        if args.problem is not None:
+            from .intent import propose
+            if args.confirm:
+                raise ValueError("AI 草稿必须先预览，不能使用 --confirm")
+            goal, extracted = propose(args.problem)
+            examples = examples + extracted
+        name, description, spec, samples, oracle = draft(source, goal or choose(examples))
+        print(preview(name, description, samples, oracle, examples))
+        if args.problem is not None:
+            if not sys.stdin.isatty() or input("确认以上题意并保存？[y/N] ").strip().lower() not in ("y", "是"):
+                print("仅预览，未写入。AI 草稿必须由本人交互确认。")
+                return 0
+            args.confirm = True
+        else:
+            print(spec)
         confirmed = args.confirm or (sys.stdin.isatty() and
                                      input("符合题意并保存？[y/N] ").strip().lower() in ("y", "是"))
         if not confirmed:

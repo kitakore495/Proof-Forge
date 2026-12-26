@@ -108,6 +108,9 @@ def explain(data):
             roles = {"profit": ("历史最低价", "历史最大利润"), "sum": ("前缀和",),
                      "nonempty": ("最大非空后缀和", "历史最大非空段和"),
                      "maximum": ("前缀最大值",), "segment": ("最大后缀和", "历史最大段和")}
+            from .sequence import GAPS
+            for key, gap in GAPS.items():
+                roles[key] = tuple(f"去掉末尾 {i} 项时的最优值" for i in range(gap, 0, -1)) + ("当前最优值",)
             lines.append("前缀不变量  " + "，".join(
                 f"{k} = {v}" for k, v in zip(data["mapping"], roles[data["sequence"]])))
             lines.append("初始、保持、返回均已证。任意合法长度下等价于目标递推。")

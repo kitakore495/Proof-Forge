@@ -145,6 +145,9 @@ def verify_file(argv):
 
 
 def main():
+    if sys.argv[1:2] == ["gui"]:
+        from .desktop import main as desktop
+        return desktop()
     if not sys.stdout.isatty():
         sys.stdout.reconfigure(encoding='utf-8')
     if sys.argv[1:2] == ["spec"]:

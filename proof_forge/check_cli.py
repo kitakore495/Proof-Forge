@@ -104,7 +104,7 @@ def explain(data):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，有限列表每轮消耗一个元素。")
         if status == "PROVED":
-            methods = {"direct": "变量匹配", "affine": "仿射关系", "projection": "返回表达式",
+            methods = {"finite": "有限集合实验", "ranges": "归纳范围推断", "direct": "变量匹配", "affine": "仿射关系", "projection": "返回表达式",
                        "deepseek": "DeepSeek 提议", "offline": "离线关系", "supplied": "已保存关系"}
             lines.append("证明线索  " + methods[data["method"]])
             lines.append("前缀不变量  " + "，".join(data["relations"]))
@@ -112,6 +112,8 @@ def explain(data):
             lines.append("初始、保持、返回均已证。任意合法长度下等价于目标递推。")
         else:
             lines.append(f"未证明状态对应关系，反例搜索长度上限 {data['search_limit']}。")
+            if data.get("ranges", {}).get("skipped"):
+                lines.append("范围分析未完成  " + data["ranges"]["skipped"])
             if data.get("search_inconclusive") or any(
                     s["status"] in ("unknown", "timeout") for s in data["steps"]):
                 lines.append("部分求解未完成。")

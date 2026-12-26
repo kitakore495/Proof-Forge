@@ -1,14 +1,17 @@
+from functools import partial
 import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from proof_forge.sequence import analyze_scan
+from proof_forge.sequence import analyze_scan as scan
 from proof_forge.check_cli import explain
 from experiments.relations_set import CASES
 from experiments.relations_extra import CASES as EXTRA
 
 
+# Preserve v3.16 control and provider tests even when newer local proofs succeed.
+analyze_scan = partial(scan, mode="full")
 EX = Path(__file__).resolve().parents[1] / "examples"
 SOURCE = (EX / "encoded_sum.py").read_text()
 SPEC = (EX / "encoded_sum.toml").read_text()

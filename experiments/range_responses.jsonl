@@ -1,0 +1,14 @@
+{"case":"r01","candidate":["s == R0","c == 0"],"status":"sat"}
+{"case":"r02","candidate":null,"status":"INVALID"}
+{"case":"r03","candidate":["s == R0","t == R0 + (R0 % 5)"],"status":"sat"}
+{"case":"r04","candidate":null,"status":null}
+{"case":"r05","candidate":null,"status":null}
+{"case":"r06","candidate":["a == R0 // 3","b == R1 // 3","R0 >= 0","R1 >= 0","R1 >= R0","a >= 0","b >= 0","b >= a"],"status":"sat"}
+{"case":"r07","candidate":["a * 7 + b == R0","b >= 0","b < 7"],"status":"unsat"}
+{"case":"r08","candidate":null,"status":null}
+{"case":"r09","candidate":["s == R0","t == 0 or t == 1"],"status":"unsat"}
+{"case":"r10","candidate":["s == R0","t == 0 or t == 10"],"status":"unsat"}
+{"case":"r11","candidate":null,"status":null}
+{"case":"r12","candidate":null,"status":null}
+{"case":"r13","candidate":null,"status":null}
+{"case":"r14","candidate":null,"status":null}

@@ -7,7 +7,7 @@ from itertools import permutations
 
 import z3
 
-from . import relations
+from . import ranges, relations
 from .core import query
 from .counterexample import _native
 from .frontend import block, integer
@@ -176,7 +176,7 @@ def parse_scan(source, kind):
     return fn.name, arr, initial, item, body, result
 
 
-def analyze_scan(source, spec, bound, *, mode="full", deepseek=False, candidates=None):
+def analyze_scan(source, spec, bound, *, mode="ranges", deepseek=False, candidates=None):
     data = tomllib.loads(spec)
     if set(data) != {"sequence"} or not isinstance(data["sequence"], dict) or set(data["sequence"]) not in ({"goal"}, {"goal", "relations"}):
         raise ValueError("列表规约需要 goal，可附加 relations")
@@ -253,23 +253,49 @@ def analyze_scan(source, spec, bound, *, mode="full", deepseek=False, candidates
         relations.parse_rules(rules, set(names))
         if attempt("supplied", rules):
             return info
+    if mode not in ("direct", "affine", "full", "ranges", "finite"):
+        raise ValueError("未知的列表验证策略")
     for keys in permutations(initial, len(refs)):
         if attempt("direct", [f"{k} == {r}" for k, r in zip(keys, aliases)], keys):
             return info
         if len(info["steps"]) >= 32:
             break
-    if mode in ("affine", "full"):
+    equalities = []
+    if mode in ("affine", "full", "ranges", "finite"):
         try:
             rules = relations.infer((*base.values(), *initial_ref), (*variables.values(), *refs),
                                     (*after.values(), *next_ref), domain(refs), names)
+            equalities = rules
             if rules and attempt("affine", rules):
                 return info
         except TimeoutError:
             info["steps"].append(dict(method="affine", status="timeout"))
-    if mode == "full":
+    if mode in ("full", "ranges", "finite"):
         expr = ast.unparse(ast.parse(source).body[0].body[-1].value)
         for rules in relations.projections(expr, initial, aliases):
             if attempt("projection", rules):
+                return info
+
+    if mode in ("ranges", "finite"):
+        guard = domain(refs)
+        try:
+            parsed = relations.parse_rules(equalities, set(names))
+        except (ValueError, SyntaxError, RecursionError):
+            equalities = []
+        else:
+            guard = z3.And(guard, relations.holds(parsed, variables, aliases, refs))
+        bounds, info["ranges"] = ranges.infer(
+            source, names, (*base.values(), *initial_ref), (*variables.values(), *refs),
+            (*after.values(), *next_ref), guard, len(refs))
+        if bounds:
+            rules = list(dict.fromkeys(equalities + bounds))
+            if attempt("ranges", rules[:32]):
+                return info
+
+        # Post-hoc experimental control, never enabled in the default pipeline.
+        if mode == "finite":
+            discrete = ranges.finite_sets(base, after, guard)
+            if discrete and attempt("finite", list(dict.fromkeys(discrete + equalities + bounds))[:32]):
                 return info
 
     # Only refutation is bounded. Check any witness against two concrete executions.

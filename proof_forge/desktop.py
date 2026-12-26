@@ -25,7 +25,7 @@ def verify(source, spec, assist=False):
     cached = assist == "cached"
     candidate = None
     if cached:
-        path = Path(__file__).resolve().parents[1] / "examples/encoded_sum_ai.json"
+        path = Path(__file__).resolve().parents[1] / "examples/discrete_sum_ai.json"
         candidate = path.read_text(encoding="utf8")
     return bounded(dict(source=source, spec=spec, bound=None, budget_ms=45000 if assist else 15000,
                         deepseek=assist is True, candidates=candidate))
@@ -218,7 +218,7 @@ class Window:
             self.problem.delete("1.0", "end")
             self.problem.insert("1.0", "求列表总和，空列表返回 0。先验证，再复核已保存的 AI 线索。")
             self.source.delete("1.0", "end")
-            path = Path(__file__).resolve().parents[1] / "examples/encoded_sum.py"
+            path = Path(__file__).resolve().parents[1] / "examples/discrete_sum.py"
             self.source.insert("1.0", path.read_text())
             self.example.delete(0, "end")
             self.goal.set("求和")

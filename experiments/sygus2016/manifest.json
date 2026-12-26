@@ -1,0 +1,404 @@
+[
+  {
+    "case": "anfp-new",
+    "sha256": "bfeb362467f13eba43910d513e04e85485d7ae18e1911b2664acd58d240975ab",
+    "variables": 2,
+    "selection": "variant"
+  },
+  {
+    "case": "anfp",
+    "sha256": "1d8d7e92a7434d6673680457823fc54ad17c45c95a13935a399025bc510486bb",
+    "variables": 2,
+    "selection": "included"
+  },
+  {
+    "case": "array-new",
+    "sha256": "5fe00239224f0e3e050abcaff3cb968f0e64cb35088a99357477d7c71fd94288",
+    "variables": 3,
+    "selection": "variant"
+  },
+  {
+    "case": "array",
+    "sha256": "1b9aafb712b40cdf17e5d09e8f75c02927785a6f46d84fa4cd26b1f5ace997f5",
+    "variables": 3,
+    "selection": "included"
+  },
+  {
+    "case": "array_simp",
+    "sha256": "0eadbd6117e11b3bc0dac9b21b7ae5b008094e85865aa51ae3e07786e152bc2c",
+    "variables": 4,
+    "selection": "variant"
+  },
+  {
+    "case": "array_vars",
+    "sha256": "7c7d29a8d9d93828f771d348b7dd1d73f40ffd7c6168338bf554cb781d088bbc",
+    "variables": 7,
+    "selection": "variant"
+  },
+  {
+    "case": "cegar1-new",
+    "sha256": "42c2421a6c636c250dfd8c86d28383de69b7eef8afbf7ba68aae86e9e8ef9ac2",
+    "variables": 2,
+    "selection": "variant"
+  },
+  {
+    "case": "cegar1",
+    "sha256": "be30701b468ae83b7890bc147c76d6daf6ca32155184174067262964ec55bac0",
+    "variables": 2,
+    "selection": "included"
+  },
+  {
+    "case": "cegar1_vars-new",
+    "sha256": "4a2c5226f42038c40c140e79172fdada73d4267e9a971b3da97a1a9d535815fc",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "cegar1_vars",
+    "sha256": "590abac603bf25bec638b9f6c63dabb616e1a7fcdce7dfc87c865c2ef3050334",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "cegar2-new",
+    "sha256": "b87e9e013f51dd23003c42fe8e39088d4af0ccc9b8f583ee1c09791c9035a74a",
+    "variables": 3,
+    "selection": "variant"
+  },
+  {
+    "case": "cegar2",
+    "sha256": "67e84cda5f8f23f67b445acdc8b781fecc76ea4fe45a992695b416e2aa03848d",
+    "variables": 3,
+    "selection": "included"
+  },
+  {
+    "case": "cegar2_vars-new",
+    "sha256": "caf027f6c880efaea9707dc59a2e9fc5f14489cab7b67c4f2b9c7a72d3f8e5ce",
+    "variables": 6,
+    "selection": "variant"
+  },
+  {
+    "case": "cegar2_vars",
+    "sha256": "0d7e9ef308a4bbab3e26417918cec27e595a617a3a7d8664b1cdd609eeb5d8c9",
+    "variables": 6,
+    "selection": "variant"
+  },
+  {
+    "case": "cggmp-new",
+    "sha256": "94dd65d5035b6b6ddc6304e14843e0c2a532e72ac303183c5ccd1821f0422c7a",
+    "variables": 2,
+    "selection": "variant"
+  },
+  {
+    "case": "cggmp",
+    "sha256": "878f8dd505ede9a3f4c65bb85528c5dffb41bf0b93622a82acb8e1920a6c69ff",
+    "variables": 2,
+    "selection": "included"
+  },
+  {
+    "case": "dec-new",
+    "sha256": "d8797bbef2b207d222a7995965a173a7c0dae5a13f383efd6bdd25c4acc9895d",
+    "variables": 1,
+    "selection": "variant"
+  },
+  {
+    "case": "dec",
+    "sha256": "b71dc697a9710e7707e445ce8f4b6f686ffd14ede387681e66b41e9a1f84aa19",
+    "variables": 1,
+    "selection": "development_overlap"
+  },
+  {
+    "case": "dec_simpl-new",
+    "sha256": "962ef903bc968b0471a4f78af85726256ccfc9d244d582bbd03544ff56b90b5f",
+    "variables": 2,
+    "selection": "variant"
+  },
+  {
+    "case": "dec_simpl",
+    "sha256": "118d28ec6dded0e9336489e45ba2f18f46ef21f6f944f6a2e363a7fe53763370",
+    "variables": 2,
+    "selection": "variant"
+  },
+  {
+    "case": "dec_vars-new",
+    "sha256": "3e2ce78912b63ac7c287b4c4f10c31021725f1e3153dad56248c201bbe82a099",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "dec_vars",
+    "sha256": "e69684efc0551e8d6d825dbc36ceaa95a41a624de5593bc9389b3d4cc677c941",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "ex11-new",
+    "sha256": "8cb27a4a11bc99747852864dc8d3304885223b87a0e16430026604ac6c9969b6",
+    "variables": 1,
+    "selection": "variant"
+  },
+  {
+    "case": "ex11",
+    "sha256": "76a57bc2a2e6e083a7f447a0e656ebcd442dc6a1d1d877c95089c32e2f046a83",
+    "variables": 1,
+    "selection": "included"
+  },
+  {
+    "case": "ex11_simpl-new",
+    "sha256": "6e0ee56b9171227e7c387856a322814b90d302000027369ec51f6a4fe685091f",
+    "variables": 2,
+    "selection": "variant"
+  },
+  {
+    "case": "ex11_simpl",
+    "sha256": "cb89ea5b0714bd5a37d819cf568d001efd119882366dbbe4ac4083ace57d9575",
+    "variables": 2,
+    "selection": "variant"
+  },
+  {
+    "case": "ex11_vars-new",
+    "sha256": "70ca68bd1ee7cfef31ff704e95f83596abc2572193f950f88e04894bbe4de12f",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "ex11_vars",
+    "sha256": "551e883f1d7f77177d54ee0bf910c8c4fbac06f59ddc5ccad7547bfbff2c1fee",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "ex14-new",
+    "sha256": "aec966f0d8bacab4a7c8e0286cd49e4f5563cbd576ee32483882585b4e810090",
+    "variables": 2,
+    "selection": "variant"
+  },
+  {
+    "case": "ex14",
+    "sha256": "3a3b8b518dc258d8a6daa3d716535cb050bd7e0e8085bfab68cd0b23be40d55b",
+    "variables": 2,
+    "selection": "included"
+  },
+  {
+    "case": "ex14_simp",
+    "sha256": "bf1260fc21717df44c22134bb0da9c7a4ec4334e3a64cd340df5c00936462098",
+    "variables": 3,
+    "selection": "variant"
+  },
+  {
+    "case": "ex14_vars",
+    "sha256": "8f396bf1263b303739420f96174fcb65b06ad7db9d11924af74afa1ca21f60e2",
+    "variables": 6,
+    "selection": "variant"
+  },
+  {
+    "case": "ex23",
+    "sha256": "221815824f10f132c9a12630ba7d4cfba7111b0e176d2de402f6f9f08a89b7ef",
+    "variables": 3,
+    "selection": "included"
+  },
+  {
+    "case": "ex7",
+    "sha256": "7920a735694491c8add571ac6169e894306ccc4fa39bfb43c587dcabb78c458d",
+    "variables": 3,
+    "selection": "included"
+  },
+  {
+    "case": "ex7_vars",
+    "sha256": "f65393561bc9f02f0fcc1c77834ff831dbd7cf6b21c75af0e6af69c41af58953",
+    "variables": 6,
+    "selection": "variant"
+  },
+  {
+    "case": "ex_23_vars",
+    "sha256": "9782e0eb655e5d87358eb03689c48d3a41af823da11a373db3ca72358d5d15ec",
+    "variables": 6,
+    "selection": "variant"
+  },
+  {
+    "case": "fig1-new",
+    "sha256": "5bcb417b532680a3dba079efab2b89d28c2699ecb07fed65f5e35ab5fb9b90e7",
+    "variables": 2,
+    "selection": "variant"
+  },
+  {
+    "case": "fig1",
+    "sha256": "58c8c014b440fbffdf508a79df04a2b1812ede15ad543d8977b225e611d60b35",
+    "variables": 2,
+    "selection": "included"
+  },
+  {
+    "case": "fig1_vars-new",
+    "sha256": "f43fab0249120c1371f4acfa413207fa1fcef223d1795b7f9d83b4968661633a",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "fig1_vars",
+    "sha256": "134b6855862215106bf7c31661475633f700c33fdc08250dd059c38c5532f48f",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "fig3",
+    "sha256": "35919d35492205cf0e4e43a1fe6fb3d2d5805ef388356d4ea48186aea2bbdcee",
+    "variables": 3,
+    "selection": "included"
+  },
+  {
+    "case": "fig3_vars",
+    "sha256": "f922034128a378729f59dff59c76792b59c67747c4de99cb7437f71b3e39d7e3",
+    "variables": 6,
+    "selection": "variant"
+  },
+  {
+    "case": "fig9",
+    "sha256": "b4722ddcdcf8fc78a52d460e1e1edd3bb31a87d1f7b0fd43cdf2171f4bbfce3a",
+    "variables": 2,
+    "selection": "included"
+  },
+  {
+    "case": "fig9_vars",
+    "sha256": "c7e7941a78d23462f2b34df1693b7017a6c6a5aafe28290e2d5139748cd377b0",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "formula22",
+    "sha256": "cdb39b2ca7a9824252e60a875a2fa7be0109e4ee531576e549cb158735059654",
+    "variables": 3,
+    "selection": "included"
+  },
+  {
+    "case": "formula25",
+    "sha256": "e39fe72100ed20797059dc78fc650238ce9ece82bfb1e9272f45a4473cb66c3f",
+    "variables": 4,
+    "selection": "included"
+  },
+  {
+    "case": "formula27",
+    "sha256": "ba6e4e6e43afd2fd9febdb7be5d982b3b8ef6c5bedcfe4f71dc9984bfc61dc9b",
+    "variables": 5,
+    "selection": "included"
+  },
+  {
+    "case": "inc",
+    "sha256": "ae8f4da5e22d1ec682901a9c5baf6a8a193013b092490ead8911da15d0925123",
+    "variables": 1,
+    "selection": "development_overlap"
+  },
+  {
+    "case": "inc_simp",
+    "sha256": "b6a15206d2218299955ef1a3ffe750c6b4a34284c9a2e94ddcc024064179c9ed",
+    "variables": 2,
+    "selection": "variant"
+  },
+  {
+    "case": "inc_vars",
+    "sha256": "503ce9a93a4a2a2daaa99a0bfe345db89cbaed69ab688283a75697e655c6204b",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "matrix2",
+    "sha256": "a24f81c2430e1b3c019f23c189bda7c8b81f16c2150db151394bdb4936898a94",
+    "variables": 4,
+    "selection": "included"
+  },
+  {
+    "case": "matrix2_simp",
+    "sha256": "1c8c82db09634fb8bac327f6d55eef4cc9caef6d3c9399c21605f708133951c1",
+    "variables": 6,
+    "selection": "variant"
+  },
+  {
+    "case": "sum1",
+    "sha256": "5fe7feb6d3a6fd3ea10d07ec364abd58d337c87a42be1dd00887594b4b350b9d",
+    "variables": 3,
+    "selection": "included"
+  },
+  {
+    "case": "sum1_vars",
+    "sha256": "235a2250496d14dfb8fedbfa3f2fab46f8bb83cf73ad3f6b6ad4cd640ceb40d4",
+    "variables": 6,
+    "selection": "variant"
+  },
+  {
+    "case": "sum3",
+    "sha256": "881c17699e68ea1b04644a79973bcbf34be84faf3ca26b70132b6af8120f6690",
+    "variables": 2,
+    "selection": "included"
+  },
+  {
+    "case": "sum3_vars",
+    "sha256": "0f194d0f4f1caf724f07861da99b876773ab3bc51873bf5a16fff8880dd0db80",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "sum4",
+    "sha256": "00386a1ec06fe5f9afc1928c3ca11decf45e0897a1b6571e0cdc3c85d2a25350",
+    "variables": 2,
+    "selection": "included"
+  },
+  {
+    "case": "sum4_simp",
+    "sha256": "efa582b2375e6f4fe26cb122a94bb50102d25809a626b9631f2b426cbe73c043",
+    "variables": 3,
+    "selection": "variant"
+  },
+  {
+    "case": "sum4_vars",
+    "sha256": "c621db83f1b3154b8b1866919a83219badf0732f1f2f11c3e8ca1bc5a0d367cd",
+    "variables": 6,
+    "selection": "variant"
+  },
+  {
+    "case": "tacas",
+    "sha256": "1a3bc73f4fe33bfe2f23a3835b7e14eb27b8d03e2aaefec5b30c52a9dc527c68",
+    "variables": 4,
+    "selection": "included"
+  },
+  {
+    "case": "tacas_vars",
+    "sha256": "54de41268e436b7dd3af4f79df69e72d20c64cafd284c027bac562febed05913",
+    "variables": 7,
+    "selection": "variant"
+  },
+  {
+    "case": "treax1",
+    "sha256": "833c3152a8c5614e9a45b5603fbd610ec8c0ad32755a5bffcb4e2fa2cfe03c43",
+    "variables": 2,
+    "selection": "included"
+  },
+  {
+    "case": "trex1_vars",
+    "sha256": "35c48f3afcea26dc9e31d573f398d4de48c56ba848a8b7b5d412ffaa4a94d77b",
+    "variables": 5,
+    "selection": "variant"
+  },
+  {
+    "case": "trex3",
+    "sha256": "e8f9f88a5373a7bc2d150c43a50fb023dc664c2ce69247338bb6611262a46962",
+    "variables": 6,
+    "selection": "included"
+  },
+  {
+    "case": "trex3_vars",
+    "sha256": "32488c23d47ca14fb52f920cf7286dfe3f8f2660b9a771beee29a05f4afdd7f9",
+    "variables": 9,
+    "selection": "variant"
+  },
+  {
+    "case": "vsend",
+    "sha256": "e06bd04a6336511c5f10a94e14ebd0a3734398766d49e23c2dea05c1b3ee638d",
+    "variables": 2,
+    "selection": "included"
+  },
+  {
+    "case": "w1",
+    "sha256": "5ff5a4f136580d2f24e51bc13ce0e63e470871c75a13b9e6bedce72746ad92df",
+    "variables": 2,
+    "selection": "development_overlap"
+  }
+]

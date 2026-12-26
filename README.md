@@ -1,5 +1,31 @@
 # Proof Forge · 证明工坊
 
+## v3.9 · 公开整数不变量基准
+
+从仓库根目录离线运行，无需密钥。第一条输出主结果，第二条列出证明候选和每项检查，第三条输出补充诊断。
+
+```powershell
+.\.venv\Scripts\python.exe -m experiments.public_inv --replay experiments/inv_samples.jsonl
+.\.venv\Scripts\python.exe -m experiments.public_inv --replay experiments/inv_samples.jsonl --details
+.\.venv\Scripts\python.exe -m experiments.inv_audit experiments/inv_samples.jsonl
+```
+
+[基准来源、许可与筛选说明](experiments/sygus2016/README.md) · [全部 67 条清单](experiments/sygus2016/manifest.json)
+
+范围限定在 LoopInvGen 收录的 2016 SyGuS LIA 不变量目录。67 个关系系统全部解析且初始条件非空。按名字排除 41 个变体，再排除与开发案例结构相近的 inc、dec 和 w1，保留 23 个。只按参数位置重命名后，没有发现三个关系均等价的同维题对。以上无法排除其他相似题或模型预训练接触。
+
+**SAFE 只表示归纳安全性。** 直接使用原始整数关系 P、T、Q。对每份候选 I，检查 P 非空，并证明 P ⇒ I、I(s) ∧ T(s,s′) ⇒ I(s′)、I ⇒ Q。允许非确定转移，不给未约束变量添加原值假设。此入口不翻译 Python，不判定终止，不报告官方竞赛成绩。UNKNOWN 表示当前候选未证。
+
+| 方法 | SAFE | UNKNOWN | 格式不支持 |
+|---|---:|---:|---:|
+| 符号模板筛选 | 18 | 5 | 0 |
+| 一次模型提议 | 10 | 9 | 4 |
+| 联合筛选 | 19 | 4 | 0 |
+
+符号组把目标、初始合取项以及整数界和差分模板放入候选池，用初始化和保持反模型删除不成立的子句。模型组直接检查单次输出。联合组将同一输出的顶层合取项加入符号池，解析失败则复用符号组。筛选预算 5 秒，最终每项独立求解上限 5 秒。一次 DeepSeek Flash 采集共 23 次请求、8273 token，温度 0.6。重新采集需 DEEPSEEK_API_KEY，显式执行 python -m experiments.public_inv --capture ../new-inv.jsonl 会发起付费请求。
+
+模型额外解出 ex23，联合组恰好覆盖前两组的并集。9 题的目标本身就是归纳不变量。仅修正四条回答中的单等号后，模型也未多通过题目。这两项为事后诊断，保留原始评分。模型可能见过公开数据，结论限于此次样本和预算。
+
 ## v3.8 · 只差退出条件时，怎样补全证明？
 
 离线演示。第一条命令展示退出反模型，第二条尝试从常量步长推导额外约束，第三条独立复核。输出文件必须尚不存在。

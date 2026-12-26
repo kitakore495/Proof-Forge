@@ -24,13 +24,12 @@ class TwoPassTests(unittest.TestCase):
                     self.assertEqual(goal.expected(evidence["inputs"][0]), evidence["expected"])
                     self.assertNotEqual(evidence["actual"], evidence["expected"])
                     self.assertEqual(2*evidence["length"], evidence["depth"])
-                elif name == "unreachable_fallback":
-                    self.assertEqual("UNKNOWN", info["status"])
-                    self.assertTrue(info["selection_proved"])
-                    self.assertIn("第一轮已证", explain(info))
                 else:
                     self.assertEqual("PROVED", info["status"])
                     proof = info["selected_passes"]
+                    if name == "unreachable_fallback":
+                        self.assertIn("membership", proof)
+                        self.assertIn("精化已证", explain(info))
                     self.assertTrue(all(x == "unsat" for x in proof["checks"].values()))
                     self.assertEqual(goal, read_goal(info["proof"]))
                     self.assertIn("跨轮", explain(info))

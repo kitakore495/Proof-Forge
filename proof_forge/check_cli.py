@@ -37,7 +37,13 @@ def worker():
     try:
         job = json.load(sys.stdin.buffer)
         data = tomllib.loads(job["spec"])
-        if "frequency" in data:
+        if "first_match" in data:
+            from .first_match import analyze as analyze_first
+            if job["deepseek"] or job["candidates"] is not None:
+                raise ValueError("首次命中仅支持本地证明，未发送解答")
+            bound = 8 if job["bound"] is None else job["bound"]
+            result = analyze_first(job["source"], job["spec"], bound)
+        elif "frequency" in data:
             from .twopass import analyze as analyze_two
             if job["deepseek"] or job["candidates"] is not None:
                 raise ValueError("两轮统计仅支持本地证明，未发送解答")
@@ -107,6 +113,15 @@ def explain(data):
             lines.append(f"规约期望 {evidence['expected']}，执行循环 {evidence['depth']} 轮。")
     elif status == "CHECK_ERROR" and evidence:
         lines.append("重放异常，停止判断。 " + evidence["status"] + " " + evidence["detail"])
+    elif data.get("first_match") and status in ("PROVED", "UNKNOWN"):
+        lines.append(data["contract"]["ensures"])
+        lines.append("终止已证，按下标顺序遍历有限列表。")
+        if status == "PROVED":
+            lines.append("每次继续都已排除当前位置，因此命中时没有更早的答案，遍历完则无解。")
+            lines.extend(data["relations"])
+        else:
+            lines.append(f"未证义务 {data.get('failed', 'infer')}，检查结果 {data['checks']}。")
+            lines.append(f"长度 {data['search_limit']} 以内未确认真实反例。")
     elif data.get("frequency") and status in ("PROVED", "UNKNOWN"):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，两次顺序遍历同一有限列表。")
@@ -120,6 +135,14 @@ def explain(data):
             if proof["lengths"]:
                 lines.append("已证首轮结束时等于列表长度  " + "，".join(proof["lengths"]))
             lines.append("第二轮  " + "，".join(proof["relations"]))
+            if "membership" in proof:
+                exc = proof["membership"]["exception"]
+                extra = "" if exc is None else f"，或等于 {exc}"
+                lines.append(f"精化已证，非空前缀的 {proof['key']} 来自已读元素{extra}。")
+                pair = proof.get("pair_search", {})
+                if pair.get("status") == "witness":
+                    lines.append(f"两组输入 {pair['reachable_input']} 和 {pair['other_input']} 均正确。"
+                                 "仅移用中间状态会出错，详见 JSON。")
             lines.append("@key 为首轮选值，@total 为总长，@hits 为匹配次数，@size 为已处理长度。")
             lines.append("跨轮衔接、计数保持与最终返回均已证，适用任意合法长度。")
         else:
@@ -127,8 +150,12 @@ def explain(data):
                          else "第一轮未能证明选择条件。")
             if data.get("truncated"):
                 lines.append("已达到状态映射尝试上限。")
+            if any(a.get("pair_search", {}).get("status") == "witness" for a in data["attempts"]):
+                lines.append("已找到一对状态，仅补充首轮标量和长度的条件不足。"
+                             "假想后续出错，未确认原程序错误。详见 JSON。")
             if data.get("search_inconclusive") or any(
-                    s not in ("sat", "unsat") for a in data["attempts"] for s in a["checks"].values()):
+                    s not in ("sat", "unsat") for a in data["attempts"]
+                    for trial in [a, *a.get("refinements", [])] for s in trial["checks"].values()):
                 lines.append("部分求解未完成。")
             lines.append(f"反例搜索长度上限 {data['search_limit']}，证据不足。")
     elif data.get("sequence") and status in ("PROVED", "UNKNOWN"):
@@ -225,7 +252,8 @@ def main(argv):
         if args.save_proof and data["status"] == "PROVED":
             with args.save_proof.open("x", encoding="utf8") as out:
                 out.write(data["proof"])
-            print(("列表规约（用 check 重新归纳）  " if data.get("sequence") or data.get("frequency") else "证明线索  ") + str(args.save_proof))
+            is_list = any(data.get(k) for k in ("sequence", "frequency", "first_match"))
+            print(("列表规约（用 check 重新归纳）  " if is_list else "证明线索  ") + str(args.save_proof))
         return CODES[data["status"]]
     except (ValueError, OSError) as exc:
         print("INPUT_ERROR |", exc)

@@ -77,6 +77,7 @@ _WORKER = """
 import json, sys
 source, name, args = json.loads(sys.stdin.buffer.read())
 scope = {"__builtins__": {}, "int": int, "list": list, "min": min, "max": max, "len": len}
+scope.update(sum=sum, enumerate=enumerate)
 exec(compile(source, "<validated>", "exec"), scope)
 print(scope[name](*args))
 """

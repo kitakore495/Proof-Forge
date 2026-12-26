@@ -2,6 +2,21 @@
 
 把一段受限 Python 函数和人工确认的规约交给验证器。程序先从 AST 构建整数状态转移，尝试寻找循环不变量和终止度量，再由 Z3 独立检查。线索可以来自模板、离线模型回答或人工。验证失败时，系统尝试重放实际错误输入。
 
+## v3.19 · 首次命中与跨轮来源证明
+
+[中心下标解答](examples/pivot.py) 对应[力扣 724](https://leetcode.com/problems/find-pivot-index/description/)。[规约](examples/pivot.toml) 在 [first_match] 下用 when 指定谓词。目标是最早满足条件的下标，无解返回 −1。输入域为任意有限整数列表，包含空表。安装后运行以下离线命令。
+
+```powershell
+& $py -m proof_forge check examples/pivot.py --bound 0
+& $py -m experiments.refinement_review
+```
+
+- [验证器](proof_forge/first_match.py) 支持初始化时读取 sum(列表)、一次 enumerate 从零扫描、一次 if 命中返回、末尾无解返回。允许在判断前后更新标量。谓词可使用 index、value、left、right、total，其中左右和都不含当前位置。例如把规约换成 left > right 时也要换对应解答。当前入口为 check 加 TOML，不调用模型。
+- 每一步用任意整数表示当前元素，自动推断程序状态与前缀和、下标、总和之间的仿射等式。检查继续执行必未命中，提前返回必命中且返回当前下标，遍历结束时返回 −1。空前缀没有命中，继续分支将已排除范围扩展一项。遍历有限列表保证终止。信任前端、sum 和 enumerate 的数学语义、上述归纳规则和 Z3。未证明时在至多 8 项内搜索并用 CPython 与切片求和规约核对。
+- [两轮扫描](proof_forge/twopass.py) 对非空且零命中的出口反模型尝试补证选值来源。先查单个变量，再联合追踪至多 12 个标量。首项、更新和最终返回都要重新检查。频率目标允许候选等于约定的无解值。JSON 中 exit_model 是精化前的抽象赋值，null 表示未约束。refinements 记录尝试，membership 记录成功条件。
+- 对部分频率门槛样本，在至多 4 项且不超过 --bound 的范围内寻找两份等长输入。把第一份的首轮标量交给第二份，检查得分上界仍成立且后续出错，另核对两份原程序运行。pair_search 只诊断原摘要缺什么，不参与判定。只有真实输入重放才可判 DISPROVED。没有找到配对不代表摘要充分。
+- [开发对照](experiments/refinement_review.py) 包括重置、跨变量复制、编码存储、改变扫描方向上的累计方式与错误实现。改名或变体不算独立新题。旧版数字是当时记录。
+
 ## v3.18 · 两轮扫描与频率统计
 
 [主元素](examples/majority.py) 和 [最大值出现次数](examples/peak_count.py) 都先选出一个值，再扫描同一个只读列表。检查器对两段 Python 循环分别做归纳，再验证衔接条件和最终返回。按下方安装步骤配置好 $py 后执行以下离线命令。

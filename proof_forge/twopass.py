@@ -151,6 +151,46 @@ def selections(program, goal, info):
                 yield proof
 
 
+def membership(program, proof, exception, joint=False):
+    """Prove provenance for every nonempty prefix, including key changes."""
+    x = z3.FreshInt("item")
+    key = proof["key"]
+    old = fresh(program.initial)
+    first = step(program.first, program.start(x), x)
+    new = step(program.first, old, x)
+
+    def from_item(value):
+        return value == x if exception is None else z3.Or(value == x, value == exception)
+
+    # Greatest stable subset of this finite set of candidate provenance facts.
+    # A copy may inherit any retained witness, but never a discarded one.
+    pool = [key]
+    if joint:
+        pool += [k for k in old if k != key][:11]
+    checks = {}
+    for k in pool.copy():
+        status = query(z3.Not(from_item(first[k])), 500).status
+        if status != "unsat":
+            if k == key:
+                return {"first": status}, []
+            pool.remove(k)
+        else:
+            checks["first:" + k] = status
+    while True:
+        steps = {}
+        for k in pool:
+            bad = z3.And(z3.Not(from_item(new[k])), *[new[k] != old[t] for t in pool])
+            status = query(bad, 500).status
+            if status != "unsat":
+                if k == key:
+                    return {**checks, "step": status}, []
+                pool.remove(k)
+                break  # recheck even the earlier copies against the smaller set
+            steps["step:" + k] = status
+        else:
+            return {**{f"first:{k}": checks[f"first:{k}"] for k in pool}, **steps}, pool
+
+
 def count_proof(program, goal, proof):
     """Infer and independently recheck affine relations with ghost key/count/size."""
     origin = fresh(program.initial)
@@ -211,12 +251,101 @@ def count_proof(program, goal, proof):
         return z3.And(hits >= 0, hits <= length, *affine.equations(rows, values))
 
     result = program.finish(state, size)
-    return discharge(proof["checks"], [
+    if not discharge(proof["checks"], [
         ("bridge", z3.Not(inv(entry))),
         ("count", z3.And(inv(current), z3.Not(inv(following)))),
-        ("return", z3.And(inv(current), exit_fact, size == total, size >= (0 if goal.allows_empty else 1),
-                          result != goal.output(key, count, size))),
-    ])
+    ]):
+        return False
+    expected = goal.output(key, count, size)
+    failure = z3.And(inv(current), exit_fact, size == total,
+                     size >= (0 if goal.allows_empty else 1), result != expected)
+    bad = query(failure, 700)
+    proof["checks"]["return"] = bad.status
+    if bad.status != "sat":
+        return bad.status == "unsat"
+    # The projected exit model need not correspond to any concrete input.
+    proof["exit_model"] = dict(zip([str(s) for s in labels],
+                                   [bad.assignment.get(str(s)) for s in current]))
+    proof["refinements"] = []
+    if bad.assignment.get(str(count)) != 0 or bad.assignment.get(str(size), 0) <= 0:
+        return False
+    # Propose the contract's no-result value only for goals with a sentinel.
+    choices = [None, goal.expected([])] if goal.allows_empty else [None]
+    modes = [False, True] if len(program.initial) > 1 else [False]
+    for joint, exception in ((j, e) for j in modes for e in choices):
+        checks, tracked = membership(program, proof, exception, joint)
+        trial = dict(exception=exception, checks=checks, tracked=tracked, joint=joint)
+        proof["refinements"].append(trial)
+        if any(s != "unsat" for s in checks.values()):
+            continue
+        fact = z3.Or(size == 0, count > 0)
+        if exception is not None:
+            fact = z3.Or(fact, key == exception)
+        checks["return"] = query(z3.And(failure, fact), 700).status
+        if checks["return"] == "unsat":
+            proof["membership"] = trial
+            proof["checks"]["return"] = "unsat"
+            return True
+    return False
+
+
+def diagnose_cut(program, goal, proof, source, limit):
+    """Search for a reachable cut and a bad suffix sharing ALL first-pass scalars.
+
+    Diagnostic only. The second list must satisfy the universal score bound
+    for the copied state, including integers absent from that list.
+    """
+    diagnostic = proof["pair_search"] = dict(limit=limit, status="not_found")
+    a = [z3.FreshInt("a") for _ in range(limit)]
+    b = [z3.FreshInt("b") for _ in range(limit)]
+    cut = program.start(a[0])
+    real_b = program.start(b[0])
+    scale = proof["scale"]
+    delta = goal.q - goal.p
+
+    def suffix(state, items):
+        env = execute(program.bridge, state)
+        for value in items:
+            env = step(program.second, env, value)
+        return program.finish(env, z3.IntVal(len(items)))
+
+    for n in range(1, limit + 1):
+        cut = step(program.first, cut, a[n-1])
+        real_b = step(program.first, real_b, b[n-1])
+        key = cut[proof["key"]]
+        weight = cut[proof["weight"]] * (1 if scale > 0 else -1)
+        constraints = [weight >= 0, weight % abs(scale) == 0,
+                       abs(scale)*goal.p*n >= delta*weight]
+        for value in b[:n]:
+            hits = z3.Sum([z3.If(x == value, 1, 0) for x in b[:n]])
+            constraints.append(abs(scale)*(goal.q*hits - goal.p*n) <=
+                               z3.If(value == key, delta*weight, -delta*weight))
+        wrong = suffix(cut, b[:n])
+        model = query(z3.And(*constraints, wrong != goal.symbolic(b[:n])), 500)
+        if model.status != "sat":
+            if model.status != "unsat":
+                diagnostic["status"] = model.status
+            continue
+        pairs = [(x, z3.IntVal(model.assignment.get(str(x), 0))) for x in a[:n]+b[:n]]
+
+        def value(expr):
+            return z3.simplify(z3.substitute(expr, *pairs)).as_long()
+
+        try:
+            left, right = ([value(x) for x in xs[:n]] for xs in (a, b))
+            actual = [_native(source, program.name, (xs,)) for xs in (left, right)]
+            expected = [goal.expected(xs) for xs in (left, right)]
+            if (actual != expected or actual != [value(suffix(cut, a[:n])),
+                                                 value(suffix(real_b, b[:n]))]
+                    or value(wrong) == expected[1]):
+                raise ValueError
+            diagnostic.update(status="witness", length=n, reachable_input=left,
+                              other_input=right, shared_cut={k: value(v) for k, v in cut.items()},
+                              other_real_cut={k: value(v) for k, v in real_b.items()},
+                              actual=actual, expected=expected, hypothetical_result=value(wrong))
+        except (ValueError, OSError, subprocess.SubprocessError, z3.Z3Exception):
+            diagnostic["status"] = "unconfirmed"
+        return
 
 
 def refute(program, goal, source, limit, info):
@@ -265,8 +394,15 @@ def analyze(source, spec, bound):
     for proof in selections(program, goal, info):
         info["selection_proved"] = True
         if count_proof(program, goal, proof):
+            if "membership" in proof and proof["principle"] == "coverage" and bound:
+                diagnose_cut(program, goal, proof, source, min(bound, 4))
             info.update(status="PROVED", proof=goal.spec(), selected_passes=proof)
             return info
     info["search_limit"] = min(bound, 8)
     refute(program, goal, source, info["search_limit"], info)
+    if info["status"] == "UNKNOWN" and bound:
+        for proof in info["attempts"]:
+            if "exit_model" in proof and proof["principle"] == "coverage":
+                diagnose_cut(program, goal, proof, source, min(bound, 4))
+                break
     return info

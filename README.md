@@ -61,6 +61,33 @@ check 先检查已有线索，尝试仿射等式、真实反例重放、整除�
 - 循环检查初始化、保持性、退出正确性、度量非负和严格下降。所有检查依赖前端语义、规约和 Z3。局部反模型可能根本到达不了。原生重放只面向受支持的本地样例，子进程隔离不构成通用安全沙箱。
 - AI 只负责提议线索。可用 --candidates 复核[离线回答](examples/batches_candidates.json)。付费采集入口与日常验证分开。详见[历史实验和命令](HISTORY.md)。
 
+## v3.12 · 测试通过后还能找到错误吗？
+
+在项目根目录用已安装依赖的 Python 运行，默认离线。导出路径须是新目录。前两条命令分别运行全量实验和导出一个边界错误。
+
+```powershell
+python -m experiments.mutations --details ../mutations.json
+python -m experiments.mutations --export shipping_edge ../shipping-demo
+python -m proof_forge check ../shipping-demo/case.py
+python -m experiments.mutations --export billing_late ../billing-demo
+python -m proof_forge check ../billing-demo/case.py
+python -m proof_forge check ../billing-demo/case.py --bound 16
+```
+
+范围限于 [五个构造函数和 16 个单点变体](experiments/mutation_cases.py)。逐个运行全部 0 到 4095 的整数，用独立计算的期望值并核对规约，确认 2 个变体在这个域上等价，14 个有错。只有这 14 个进入检出率分母。框架仅运行内置样例，不接受第三方源码作为变体输入。
+
+| 方法 | 检出的错误 | 10 个固定样例漏掉的 9 个中找回 |
+|---|---:|---:|
+| 10 个固定样例 | 5/14 | — |
+| 64 个随机输入（种子 3812） | 10/14 | 5/9 |
+| 64 个题目边界附近输入 | 14/14 | 9/9 |
+| 单独有界搜索，深度 8 | 11/14 | 6/9 |
+| check，深度 8 | 11/14 | 6/9 |
+
+各方法每题耗时上限 5 秒，测试组另有样例数量上限。报告记录首次命中或停止时耗时。check 包含子进程启动和重放，其他方法计时开销不同。边界组使用人工提供的业务阈值。单次小样本结果不能外推为一般排名。
+
+shipping_edge 只在 799 出错。billing_late 的错误要执行 13 轮才可见。默认深度未找到反例时返回 UNKNOWN，不能判为正确。事后把三道计费漏检题的深度改成 16，都找到并重放了真实反例，原成绩保持不变。详情见 [实验脚本](experiments/mutations.py)。
+
 ## v3.10 · 自动推断仿射等式
 
 --auto --affine 用整数消元寻找能同时描述多个变量的线性等式。以 [halve](examples/halve.py) 为例，每轮 n 减 2、s 加 3，得到 3n + 2s = 3·old_n。结合 n ≥ 0 和退出时 n ≤ 1，推出 s = 3·⌊old_n/2⌋。度量 n 在每个执行步骤严格下降。

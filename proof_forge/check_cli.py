@@ -43,7 +43,7 @@ def worker():
                 raise ValueError("有序区间仅支持本地证明，未发送解答")
             bound = 8 if job["bound"] is None else job["bound"]
             result = analyze_interval(job["source"], job["spec"], bound)
-        elif "first_match" in data or "count_match" in data:
+        elif "first_match" in data or "count_match" in data or "counts" in data:
             from .first_match import analyze as analyze_first
             if job["deepseek"] or job["candidates"] is not None:
                 raise ValueError("下标扫描仅支持本地证明，未发送解答")
@@ -140,7 +140,9 @@ def explain(data):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，按下标顺序遍历有限列表。")
         if status == "PROVED":
-            if data.get("count_match"):
+            if data.get("counts"):
+                lines.append("逐项归纳已证，返回值等于各命中计数的指定组合。")
+            elif data.get("count_match"):
                 lines.append("逐项归纳已证，最终结果等于所有命中位置的数量 @hits。")
             else:
                 lines.append("每次继续都已排除当前位置，因此命中时没有更早的答案，遍历完则无解。")

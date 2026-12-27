@@ -1,0 +1,3 @@
+[counts]
+when = { positive = "value > 0", negative = "value < 0" }
+result = "max(positive, negative)"

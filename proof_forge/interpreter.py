@@ -8,7 +8,7 @@ class StepLimit(RuntimeError):
     """The bounded run was inconclusive."""
 
 
-OPS = {"+": operator.add, "-": operator.sub, "*": operator.mul,
+OPS = {"min": min, "max": max, "+": operator.add, "-": operator.sub, "*": operator.mul,
        "//": operator.floordiv, "%": operator.mod, "==": operator.eq,
        "!=": operator.ne, "<": operator.lt, "<=": operator.le,
        ">": operator.gt, ">=": operator.ge}

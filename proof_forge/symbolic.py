@@ -12,7 +12,8 @@ from .ir import Assign, Branch, Function, While
 
 
 # Z3's / on Int terms is integer division. The frontend requires positive divisors.
-SYMBOLIC = {**OPS, "//": operator.truediv, "and": z3.And, "or": z3.Or, "not": z3.Not}
+SYMBOLIC = {**OPS, "min": lambda a, b: z3.If(a <= b, a, b),
+            "max": lambda a, b: z3.If(a >= b, a, b), "//": operator.truediv, "and": z3.And, "or": z3.Or, "not": z3.Not}
 
 
 def term(expr, env):

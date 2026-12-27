@@ -2,6 +2,29 @@
 
 把一段受限 Python 函数和人工确认的规约交给验证器。程序先从 AST 构建整数状态转移，尝试寻找循环不变量和终止度量，再由 Z3 独立检查。线索可以来自模板、离线模型回答或人工。验证失败时，系统尝试重放实际错误输入。
 
+## v3.25 · 一次遍历组合多个计数
+
+例如 [2529 正负数最大计数](https://leetcode.com/problems/maximum-count-of-positive-integer-and-negative-integer/) 的[原程序](examples/larger_count.py)，用两个条件和一个结果表达式描述。
+
+```toml
+[counts]
+when = { positive = "value > 0", negative = "value < 0" }
+result = "max(positive, negative)"
+```
+
+每个判定独立计数，允许同一元素同时命中。条件可读 value、index、length、left、right、total 和额外只读整数参数。result 只读取命名计数，支持整数加减、常量乘法、正整常量整除及取余、双参数 min 和 max。可加 min_length，默认允许空表。程序采用单个 for 遍历列表或 enumerate，最终返回整数。内置函数不能被遮蔽。
+
+[3190 最少操作](https://leetcode.com/problems/find-minimum-operations-to-make-all-elements-divisible-by-three/) 的[解答](examples/mod_costs.py)只有一个累加器。[规约](examples/mod_costs.toml)分别统计除以三余一和余二的元素。每个非零余数恰需一步的数学归约由人确认。工具证明程序返回两个计数之和，自动推断程序变量与前缀计数的线性关系。状态维数超过 32 时现有仿射推断跳过，可能返回未知。发现错误仍须原程序重放。
+
+```powershell
+python -m proof_forge check examples/larger_count.py --bound 0
+python -m proof_forge check examples/mod_costs.py --bound 0
+python -m experiments.vector_audit
+python -m experiments.budget_review
+```
+
+[独立的整数循环实验](experiments/local_edit.md)对 6 个新循环分别尝试两种提示。保留已有关系后，获证程序从 2 个增至 3 个，46 个常数变体没有额外获证。默认离线。
+
 ## v3.24 · 按失败义务反馈
 
 [诊断器](proof_forge/refinement.py)从求解器结果中选择一个局部反模型，复核赋值，按失败类型生成建议。实验入口默认离线，未开启自动联网重试。

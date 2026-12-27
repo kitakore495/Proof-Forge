@@ -283,8 +283,7 @@ def analyze_scan(source, spec, bound, *, mode="ranges", deepseek=False, candidat
             return False
         proof = ("[sequence]\ncompose = " + json.dumps(config["compose"]) + "\n"
                  if stream else f'[sequence]\ngoal = "{kind}"\n')
-        if keys is None:
-            proof += "relations = " + json.dumps(rules, ensure_ascii=False) + "\n"
+        proof += "relations = " + json.dumps(rules, ensure_ascii=False) + "\n"
         info.update(status="PROVED", mapping=keys, method=method, relations=rules, proof=proof)
         return True
 
@@ -293,6 +292,10 @@ def analyze_scan(source, spec, bound, *, mode="ranges", deepseek=False, candidat
         relations.parse_rules(rules, set(names))
         if attempt("supplied", rules):
             return info
+    if mode == "recheck":
+        # Strict replay never replaces failed evidence with a fresh proof.
+        info.update(reason="归档前缀关系未通过验证，未搜索替代证明", replay_failed=True)
+        return info
     if mode not in ("direct", "affine", "full", "ranges", "finite"):
         raise ValueError("未知的列表验证策略")
     for keys in permutations(initial, len(refs)):

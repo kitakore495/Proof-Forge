@@ -58,13 +58,30 @@ def integer_report(source, spec, archive, ms):
 
 
 def sequence_spec(spec, archive):
-    # Only relation hints may change. List checkers re-run induction.
-    if "sequence" not in tomllib.loads(spec):
-        return spec
-    def target(text):
-        data = tomllib.loads(text)
-        data["sequence"].pop("relations", None)
-        return data
-    if target(spec) != target(archive["proof"]):
+    """Check the actual archived target before running any list checker."""
+    original, stored = tomllib.loads(spec), tomllib.loads(archive["proof"])
+    # Match types too: Python treats True, 1 and 1.0 as equal.
+    def canonical(obj):
+        return json.dumps(obj, sort_keys=True, allow_nan=False)
+
+    seq = "sequence" in original
+    if seq:
+        if set(original) != {"sequence"} or set(original["sequence"]) - {"relations"} not in (
+                {"goal"}, {"compose"}):
+            raise ValueError("列表规约字段无效")
+        original["sequence"].pop("relations", None)
+        rules = stored["sequence"].pop("relations", None)
+    if canonical(original) != canonical(stored):
         raise ValueError("报告中的列表目标已改变")
-    return archive["proof"]
+    if not seq:
+        return spec
+    # Older direct mappings stored the actual equalities only in the report.
+    if rules is None:
+        if archive.get("method") != "direct":
+            raise ValueError("报告缺少前缀关系")
+        rules = archive["relations"]
+    elif "relations" in archive and archive["relations"] != rules:
+        raise ValueError("报告中的两份前缀关系不一致")
+    return "[sequence]\n" + "".join(
+        f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+        for k, v in dict(stored["sequence"], relations=rules).items())

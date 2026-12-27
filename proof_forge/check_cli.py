@@ -79,13 +79,16 @@ def worker():
         elif "sequence" in data:
             from .sequence import analyze_scan
             bound = 8 if job["bound"] is None else job["bound"]
-            result = analyze_scan(job["source"], job["spec"], bound, deepseek=job["deepseek"],
+            result = analyze_scan(job["source"], job["spec"], bound,
+                                  mode="recheck" if raw is not None else "ranges",
+                                  deepseek=job["deepseek"],
                                   candidates=job["candidates"])
         else:
             result = analyze(**job, progress=send)
         result.update(version=__version__, identity=recheck.identity(job["source"], original_spec))
-        if raw is not None:
-            result["rechecked"] = "list"
+        if raw is not None and result["status"] == "PROVED":
+            result.update(rechecked="list", replay_kind=(
+                "relations" if "sequence" in data else "target"))
     except (ValueError, SyntaxError, RecursionError, KeyError, IndexError, AttributeError, TypeError) as exc:
         result = dict(status="INPUT_ERROR", reason=str(exc))
     except z3.Z3Exception:
@@ -245,7 +248,8 @@ def explain(data):
             lines.append("统计量  " + "，".join(f"{k} = {v}" for k, v in data["roles"].items()))
             lines.append("初始、保持、返回均已证。任意合法长度下等价于目标递推。")
         else:
-            lines.append(f"未证明状态对应关系，反例搜索长度上限 {data['search_limit']}。")
+            if not data.get("replay_failed"):
+                lines.append(f"未证明状态对应关系，反例搜索长度上限 {data['search_limit']}。")
             if data.get("ranges", {}).get("skipped"):
                 lines.append("范围分析未完成  " + data["ranges"]["skipped"])
             if data.get("search_inconclusive") or any(
@@ -285,7 +289,8 @@ def explain(data):
             lines.append(f"已复核 {data['conflict_size']} 条局部条件构成的不可删冲突及每条的删除见证。")
         lines.append("程序正确性仍未决，其他线索可能有效。")
     elif data.get("rechecked") == "list":
-        lines.append("已按原目标离线重跑列表归纳。")
+        lines.append("已逐项验证归档前缀关系，未搜索替代证明。" if data.get("replay_kind") == "relations"
+                     else "已核对归档目标并按原规约重新求证，未核验原搜索路径。")
     trace = data.get("composition")
     if trace and status == "PROVED" and trace["outcome"] == "minimum":
         lines.append(f"固定基础与度量，从 {len(trace['pool'])} 条候选中最少补充 {len(trace['chosen'])} 条。")

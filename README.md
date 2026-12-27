@@ -1,6 +1,6 @@
 # Proof Forge · 证明工坊
 
-给一个受支持的 Python 函数和一份确认过的规约，检查它是否对所有合法输入都能终止并给出正确结果。默认离线，AI 可选。v4.2 可以推断程序变量和前缀最优值之间的极值关系。例如把选与不选分别存放，最后再取较大值。
+给一个受支持的 Python 函数和一份确认过的规约，检查它是否对所有合法输入都能终止并给出正确结果。默认离线，AI 可选。v4.3 支持让模型只提议中间表达式，再由本地验证器组合并检查循环不变量。
 
 **[研究设计与实测](RESEARCH.md)　·　[历版功能与用法](HISTORY_V3.md)　·　[早期版本](HISTORY.md)**
 
@@ -47,6 +47,18 @@ UNKNOWN 还可能来自超时或搜索轮次上限。反例搜索有界，没找
 - `--deepseek` 允许检查时最多一次模型请求，可能计费。整数模式仅在本地未证时发送清理后的程序与规约，适用时附本地推断的基础、度量、候选关系与冲突状态。先检查材料能否外发。配置方法见[提供器](proof_forge/provider.py)。
 - `--classic` 停用 v4 整数关系组合，供历史对照使用。`--budget-ms` 设置整个检查进程的时限。默认 15000，外部模型可能需要更长时间。
 - `--recheck` 不调用模型。整数证明重新生成验证条件，有最小性声明时还会复核其下界。对候选耗尽报告复查限定范围内的不足结论，如有冲突组也会逐条验证删除见证。列表报告按原目标重跑归纳。其他未知和错误反例请重新执行 check。
+
+## 模型可以只给一条数学线索
+
+下面的例子将最大子数组和的状态编码在整数中。第一条命令预期 UNKNOWN，第二条加载归档模型回答后获证，第三条从源码和原规约复查。三条都离线运行。
+
+```powershell
+& $py -m proof_forge check examples/packed_tail.py --bound 0
+& $py -m proof_forge check examples/packed_tail.py --bound 0 --candidates examples/packed_tail_ai.json --json packed.json
+& $py -m proof_forge check examples/packed_tail.py --recheck packed.json
+```
+
+前缀扫描可使用 `{"features":["(t - 10) // 3"]}` 这样的候选文件。显式选择 `--deepseek-features` 时，本地未决后可向 DeepSeek 发送程序和目标，至多一次付费请求。原有 `--deepseek` 仍请求完整关系。详见[隐藏表达式实验与局限](experiments/v43.md)。
 
 ## 同一道题，换个写法还能证明吗
 

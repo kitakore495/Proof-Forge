@@ -375,11 +375,29 @@ def analyze_scan(source, spec, bound, *, mode="ranges", deepseek=False, candidat
                                                       actual=actual, expected=goal, depth=n))
         return info
     info["search_limit"] = limit
+    def try_features(raw):
+        atoms = relations.features(raw, variables)
+        stats = info["feature_search"] = dict(atoms=atoms)
+        rules = relations.prune(variables, aliases, (base, initial_ref), (variables, refs),
+                                (after, next_ref), domain(refs), atoms=atoms, stats=stats)
+        if rules:
+            attempt("features", rules)
+
     if candidates is not None:
         obj = json.loads(candidates)
-        if not isinstance(obj, dict) or set(obj) != {"relations"}:
-            raise ValueError("列表候选需要 relations 数组")
-        attempt("offline", obj["relations"])
+        if isinstance(obj, dict) and set(obj) == {"features"}:
+            try_features(obj["features"])
+        elif isinstance(obj, dict) and set(obj) == {"relations"}:
+            attempt("offline", obj["relations"])
+        else:
+            raise ValueError("列表候选需要 relations 或 features 数组")
+    elif deepseek == "features":
+        raw = relations.propose(source, description, initial, aliases, info, expressions=True)
+        if raw is not None:
+            try:
+                try_features(raw)
+            except (SyntaxError, ValueError, RecursionError):
+                info["proposal_error"] = "模型表达式不符合语法限制"
     elif deepseek:
         rules = relations.propose(source, description, initial, aliases, info)
         if rules is not None:

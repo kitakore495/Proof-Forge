@@ -39,6 +39,8 @@ def worker():
         job = json.load(sys.stdin.buffer)
         data = tomllib.loads(job["spec"])
         original_spec = job["spec"]
+        if job["deepseek"] == "features" and set(data) != {"sequence"}:
+            raise ValueError("表达式提议仅支持列表前缀规约，未发送解答")
         raw = job.pop("recheck", None)
         if raw is not None:
             if job["deepseek"] or job["candidates"] is not None:
@@ -216,8 +218,13 @@ def explain(data):
     elif data.get("sequence") and status in ("PROVED", "UNKNOWN"):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，有限列表每轮消耗一个元素。")
+        if "feature_search" in data:
+            search = data["feature_search"]
+            lines.append(f"候选表达式生成了 {search['tested']} 条待筛选关系。")
+            if search["incomplete"]:
+                lines.append("表达式筛选未完成，不能断言候选不足。")
         if status == "PROVED":
-            methods = {"envelope": "前缀极值关系筛选", "finite": "有限集合实验", "ranges": "归纳范围推断", "direct": "变量匹配", "affine": "仿射关系", "projection": "返回表达式",
+            methods = {"features": "候选表达式归纳", "envelope": "前缀极值关系筛选", "finite": "有限集合实验", "ranges": "归纳范围推断", "direct": "变量匹配", "affine": "仿射关系", "projection": "返回表达式",
                        "deepseek": "DeepSeek 提议", "offline": "离线关系", "supplied": "已保存关系"}
             lines.append("证明线索  " + methods[data["method"]])
             lines.append("前缀不变量  " + "，".join(data["relations"]))
@@ -306,6 +313,9 @@ def main(argv):
     parser.add_argument("--budget-ms", type=int, default=15000, help="总检查预算，默认 15000 毫秒")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--candidates", type=Path, help="本地方法未证时尝试离线候选 JSON")
+    group.add_argument("--deepseek-features", action="store_const", const="features",
+                       dest="deepseek", default=False,
+                       help="列表前缀验证未决时向 DeepSeek 请求表达式，至多一次付费请求")
     group.add_argument("--deepseek", action="store_true",
                        help="本地未证时允许向 DeepSeek 发送程序和规约，至多一次付费请求")
     group.add_argument("--recheck", type=Path, help="按当前源码与原始规约复查 v4 获证或候选耗尽报告")

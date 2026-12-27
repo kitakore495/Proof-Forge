@@ -7,7 +7,7 @@ from time import monotonic
 import z3
 
 from . import affine, provider
-from .frontend import condition
+from .frontend import condition, integer
 from .symbolic import term
 
 
@@ -87,9 +87,39 @@ def envelopes(variables, aliases):
                        f"({out} == {a} or {out} == {b})")
 
 
-def prune(variables, aliases, entry, current, following, domain):
+def features(raw, variables):
+    """Validated accumulator expressions, without access to reference states."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 12:
+        raise ValueError("需要 1 至 12 个候选表达式")
+    out = []
+    for text in raw:
+        if type(text) is not str or not 1 <= len(text) <= 160:
+            raise ValueError("表达式格式或长度错误")
+        node = ast.parse(text.strip(), mode="eval").body
+        integer(node, set(variables))
+        if not any(isinstance(n, ast.Name) for n in ast.walk(node)):
+            raise ValueError("表达式必须使用累加器")
+        canonical = ast.unparse(node)
+        if canonical not in out and canonical not in variables:
+            out.append(canonical)
+    return out
+
+
+def feature_rules(variables, aliases, atoms):
+    # Keep expressions parenthesized even when they contain unary operators.
+    extra = [f"({x})" for x in atoms]
+    for expr in extra:
+        yield f"{expr} == 0"
+    yield from envelopes([*variables, *extra], aliases)
+
+
+def prune(variables, aliases, entry, current, following, domain, *, atoms=None, stats=None):
     """Houdini elimination. Surviving hypotheses still need all three VCs."""
-    rules = [r for r in islice(envelopes(variables, aliases), 96) if len(r) <= 1024]
+    candidates = (envelopes(variables, aliases) if atoms is None
+                  else feature_rules(variables, aliases, atoms))
+    rules = [r for r in islice(candidates, 96 if atoms is None else 512) if len(r) <= 1024]
+    if stats is not None:
+        stats.update(tested=len(rules), incomplete=False)
     names = set(variables) | set(aliases)
     expressions = [parse_rules([r], names)[0] for r in rules]
     def terms(pair):
@@ -99,11 +129,13 @@ def prune(variables, aliases, entry, current, following, domain):
 
     start, before, after = map(terms, (entry, current, following))
     keep = list(range(len(rules)))
-    end = monotonic() + 0.8
+    end = monotonic() + (0.8 if atoms is None else 2.0)
     for step, targets in enumerate((start, after)):
         while keep:
             ms = int((end - monotonic()) * 1000)
             if ms < 1:
+                if stats is not None:
+                    stats["incomplete"] = True
                 return []
             solver = z3.Solver()
             solver.set(timeout=ms)
@@ -114,6 +146,8 @@ def prune(variables, aliases, entry, current, following, domain):
             if status == z3.unsat:
                 break
             if status != z3.sat:
+                if stats is not None:
+                    stats["incomplete"] = True
                 return []
             model = solver.model()
             keep = [i for i in keep if z3.is_true(model.eval(targets[i], model_completion=True))]
@@ -131,8 +165,8 @@ def prune(variables, aliases, entry, current, following, domain):
     return [rules[i] for i in keep[:32]]
 
 
-def propose(source, description, variables, aliases, info):
-    msg = ("Suggest an inductive relation after each processed prefix between Python "
+def relation_prompt(source, description, variables, aliases):
+    return ("Suggest an inductive relation after each processed prefix between Python "
            "accumulators and mathematical reference summaries. Return JSON only, "
            '{"relations":["Python comparison", "..."]}. Use only these accumulator names: '
            + json.dumps(list(variables)) + ". Reference names and meanings: "
@@ -140,6 +174,24 @@ def propose(source, description, variables, aliases, info):
            "// and % by positive literals, comparisons, and/or/not. No calls or chained "
            "comparisons. Include any necessary auxiliary facts. Goal: " + description
            + "\nProgram:\n" + ast.unparse(ast.parse(source)))
+
+
+
+def feature_prompt(source, description, variables, aliases):
+    return ('Suggest up to 6 short integer expressions over accumulators after each '
+               'prefix. Decode hidden summaries, offsets, clipped quantities, or residues '
+               'that stay zero. A checker will try equality to a reference, zero, and '
+               'min/max combinations. Do not give comparisons or reference names in the '
+               'expressions. Use only +, -, constant *, // and % by positive literals. '
+               'No calls. Return JSON only: {"features":["expression", "..."]}. '
+               'Accumulators: ' + json.dumps(list(variables)) + '. Reference meanings: '
+               + json.dumps(aliases, ensure_ascii=False) + '. Goal: ' + description
+               + '\nProgram:\n' + ast.unparse(ast.parse(source)))
+
+
+def propose(source, description, variables, aliases, info, *, expressions=False):
+    prompt = feature_prompt if expressions else relation_prompt
+    msg = prompt(source, description, variables, aliases)
     try:
         key = provider.configured_key()
         if not key:
@@ -149,8 +201,9 @@ def propose(source, description, variables, aliases, info):
         reply = provider.request(msg, key, timeout=25)
         info.update(usage=reply.get("usage"), model=reply.get("model"))
         obj = json.loads(reply["content"])
-        if isinstance(obj, dict) and set(obj) == {"relations"}:
-            return obj["relations"]
+        field = "features" if expressions else "relations"
+        if isinstance(obj, dict) and set(obj) == {field}:
+            return obj[field]
     except Exception:
         info["proposal_error"] = "模型请求失败或返回格式错误"
         return None

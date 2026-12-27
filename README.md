@@ -1,6 +1,6 @@
 # Proof Forge · 证明工坊
 
-给一个受支持的 Python 函数和一份确认过的规约，检查它是否对所有合法输入都能终止并给出正确结果。默认离线，AI 可选。v4.3 支持让模型只提议中间表达式，再由本地验证器组合并检查循环不变量。
+给一个受支持的 Python 函数和一份确认过的规约，检查它是否对所有合法输入都能终止并给出正确结果。默认离线，AI 可选。v4.4 支持验证一类用频次字典统计配对的程序，包括前缀和解法。
 
 **[研究设计与实测](RESEARCH.md)　·　[历版功能与用法](HISTORY_V3.md)　·　[早期版本](HISTORY.md)**
 
@@ -48,6 +48,17 @@ UNKNOWN 还可能来自超时或搜索轮次上限。反例搜索有界，没找
 - `--classic` 停用 v4 整数关系组合，供历史对照使用。`--budget-ms` 设置整个检查进程的时限。默认 15000，外部模型可能需要更长时间。
 - `--recheck` 不调用模型。整数证明重新生成验证条件，有最小性声明时还会复核其下界。对候选耗尽报告复查限定范围内的不足结论，如有冲突组也会逐条验证删除见证。列表报告按原目标重跑归纳。其他未知和错误反例请重新执行 check。
 
+## 如何验证带字典的算法
+
+[力扣 560 的自写解答](examples/subarray_sum.py)统计和为 k 的非空连续子数组。给空前缀一次初始计数，再逐个累加前缀和。前缀和中后项减前项等于 k 的有序下标对，与目标子数组一一对应。
+
+```powershell
+& $py -m proof_forge check examples/subarray_sum.py --json pairs.json
+& $py -m proof_forge check examples/subarray_sum.py --recheck pairs.json
+```
+
+[配对规约](examples/subarray_sum.toml)中 `stream` 可选原元素 `value` 或含初始零的前缀和 `prefix_sum`，`match` 支持后项减前项等于参数 `difference`、和等于参数 `sum`、相等 `equal`。仅统计下标 i < j。相等模式只有一个列表参数。验证在本地完成，支持单个整数频次字典和一次顺序扫描。详见[语义、限制与实验](experiments/v44.md)。
+
 ## 模型可以只给一条数学线索
 
 下面的例子将最大子数组和的状态编码在整数中。第一条命令预期 UNKNOWN，第二条加载归档模型回答后获证，第三条从源码和原规约复查。三条都离线运行。
@@ -75,6 +86,7 @@ UNKNOWN 还可能来自超时或搜索轮次上限。反例搜索有界，没找
 |---|---|---|
 | 整数分支、单个顶层 while | [批量交付](examples/delivery_batches.py)、[数字根](examples/digital_root.py) | 数学整数，常量乘法和正整常量除模。v4 组合搜索只在已有归纳和终止证明、仍缺退出证明时启动 |
 | 只读列表的前缀统计、极值、首次命中、组合计数 | [两种乘积符号解法](examples/product_flags.toml)、[多条件计数](examples/larger_count.toml) | 受支持的扫描结构和表达式 |
+| 整数频次字典配对 | [和为 k 的子数组](examples/subarray_sum.py) | 缺键读零、整数键值、顺序赋值、返回计数 |
 | 有序区间查找 | [二分查找](examples/binary_search.py) | 非降序列表、固定整数目标，不证明时间复杂度 |
 | 两轮候选与频率统计 | [模式和案例](HISTORY_V3.md) | 有限的摘要和状态关系模板 |
 

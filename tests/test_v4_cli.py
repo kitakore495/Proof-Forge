@@ -28,7 +28,7 @@ class V4Tests(unittest.TestCase):
         cls.result = bounded(job(cls.task))
 
     def test_success(self):
-        self.assertEqual(self.result["version"], "4.3")
+        self.assertEqual(self.result["version"], "4.4")
         self.assertEqual(self.result["selected"]["method"], "compose")
         self.assertEqual(self.result["status"], "PROVED")
         self.assertEqual(len(self.result["composition"]["chosen"]), 3)

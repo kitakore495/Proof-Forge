@@ -65,6 +65,11 @@ def worker():
                 raise ValueError("下标扫描仅支持本地证明，未发送解答")
             bound = 8 if job["bound"] is None else job["bound"]
             result = analyze_first(job["source"], job["spec"], bound)
+        elif "pairs" in data:
+            from .pairs import analyze as analyze_pairs
+            if job["deepseek"] or job["candidates"] is not None:
+                raise ValueError("配对计数仅支持本地证明，未发送解答")
+            result = analyze_pairs(job["source"], job["spec"], 8 if job["bound"] is None else job["bound"])
         elif "frequency" in data:
             from .twopass import analyze as analyze_two
             if job["deepseek"] or job["candidates"] is not None:
@@ -175,6 +180,15 @@ def explain(data):
                 lines.append("反例上限小于最短合法长度，未搜索。")
             else:
                 lines.append(f"长度 {data['search_limit']} 以内未确认真实反例。")
+    elif data.get("pairs") and status in ("PROVED", "UNKNOWN"):
+        lines.append(data["contract"]["ensures"])
+        if status == "PROVED":
+            lines.append(f"{data['table']} 保存每个整数键的历史出现次数，{data['mapping'][0]} 保存配对数。")
+            if len(data["mapping"]) == 2:
+                lines.append(f"{data['mapping'][1]} 保存当前前缀和。")
+            lines.append("已证明初始状态、每轮频次和计数更新、返回值。有限列表逐项扫描保证终止。")
+        else:
+            lines.append(f"当前状态对应关系未证，长度 {data['search_limit']} 以内未重放错误。")
     elif data.get("frequency") and status in ("PROVED", "UNKNOWN"):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，两次顺序遍历同一有限列表。")
@@ -354,7 +368,7 @@ def main(argv):
         if args.save_proof and data["status"] == "PROVED":
             with args.save_proof.open("x", encoding="utf8") as out:
                 out.write(data["proof"])
-            is_list = any(data.get(k) for k in ("sequence", "frequency", "first_match", "count_match", "interval"))
+            is_list = any(data.get(k) for k in ("sequence", "pairs", "frequency", "first_match", "count_match", "interval"))
             print(("列表规约（用 check 重新归纳）  " if is_list else "证明线索  ") + str(args.save_proof))
         return CODES[data["status"]]
     except (ValueError, OSError) as exc:

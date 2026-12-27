@@ -1,0 +1,6 @@
+[
+  {
+    "invariant": "total == 2 * (old_n - n) or total == 2 * ((limit + 1) // 2)",
+    "rank": "n"
+  }
+]

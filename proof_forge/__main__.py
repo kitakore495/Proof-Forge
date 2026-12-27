@@ -145,6 +145,9 @@ def verify_file(argv):
 
 
 def main():
+    if sys.argv[1:] == ["--version"]:
+        print(f"Proof Forge v{__version__}")
+        return 0
     if sys.argv[1:2] == ["gui"]:
         from .desktop import main as desktop
         return desktop()

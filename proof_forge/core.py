@@ -53,14 +53,18 @@ class Loop:
 
     def obligations(self) -> dict[str, z3.BoolRef]:
         self.validate()
+        return self.conditions_for(self.invariant)
+
+    def conditions_for(self, invariant):
+        """Shared VC schema. Only obligations() admits a loop for verification."""
         def at(expr, values):
             return z3.substitute(expr, *zip(self.state, values))
 
-        head = z3.And(self.pre, self.invariant)
+        head = z3.And(self.pre, invariant)
         active = z3.And(head, self.guard)
         return {
-            "init": z3.Implies(self.pre, at(self.invariant, self.init)),
-            "preserve": z3.Implies(active, at(self.invariant, self.step)),
+            "init": z3.Implies(self.pre, at(invariant, self.init)),
+            "preserve": z3.Implies(active, at(invariant, self.step)),
             "exit": z3.Implies(z3.And(head, z3.Not(self.guard)), self.post),
             "lower_bound": z3.Implies(active, self.rank >= 0),
             "decrease": z3.Implies(active, at(self.rank, self.step) < self.rank),

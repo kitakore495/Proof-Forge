@@ -8,6 +8,8 @@ import tomllib
 
 from . import __version__, provider
 from .core import verify
+from .composition import compose
+from .vocabulary import vocabulary
 from .boundaries import probe
 from .counterexample import diagnose
 from .feedback import describe
@@ -34,7 +36,7 @@ def score(trial):
 
 
 def analyze(source, spec, *, bound=None, budget_ms=15000, candidates=None, deepseek=False,
-            progress=None):
+            progress=None, classic=False):
     adaptive = bound is None
     if adaptive:
         bound = 32
@@ -162,6 +164,22 @@ def analyze(source, spec, *, bound=None, budget_ms=15000, candidates=None, deeps
                 return
         if data["evidence"] is None and search_error():
             return
+        # The composition search fixes the inductive basis and rank.
+        seed = best
+        composable = not classic and eligible(seed.report)
+        external = []
+
+        def combine():
+            pool = vocabulary(fn, seed, external)
+            solved, trace = compose(fn, contract, seed, pool, remaining)
+            data["composition"] = trace
+            if solved is not None:
+                return record("compose", solved)
+            event("compose", trace["outcome"], rounds=trace["rounds"], pool_size=len(pool))
+            return False
+
+        if composable and combine():
+            return
         if supplement(data["selected"]["method"], best):
             return
         if deepseek:
@@ -180,6 +198,13 @@ def analyze(source, spec, *, bound=None, budget_ms=15000, candidates=None, deeps
             stripped = "[contract]\n" + "".join(f"{k} = {json.dumps(v)}\n"
                                                 for k, v in expressions.items())
             msg = provider.prompt(clean, stripped)
+            if composable and not supplied:
+                msg += ("\nThe following inductive basis and rank are already verified, "
+                        "but this local exit violates the goal. It may be unreachable. "
+                        "Return the missing facts as a conjunction in invariant and "
+                        "repeat the fixed rank.\n" + json.dumps(dict(
+                            basis=seed.invariant, rank=seed.rank,
+                            failure=describe(seed.model, seed.report))))
             remaining()
             timeout = max(0.1, budget_ms / 1000 - (monotonic() - start) - 0.5)
             data["api_calls"] = 1
@@ -204,8 +229,12 @@ def analyze(source, spec, *, bound=None, budget_ms=15000, candidates=None, deeps
             except (ValueError, RecursionError):
                 event(method, "INVALID")
                 continue
+            if composable:
+                external.append((method, obj["invariant"]))
             if try_hint(method, trial) or supplement(method, trial):
                 return
+        if external:
+            combine()
 
     try:
         run()

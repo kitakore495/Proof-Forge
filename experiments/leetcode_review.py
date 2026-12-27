@@ -21,7 +21,7 @@ def digest(t):
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 
 
-def run(t, candidate=None):
+def run(t, candidate=None, *, classic=True):
     if t.spec is None:
         # Syntax probe only. Never check a weaker or unrelated contract.
         try:
@@ -34,7 +34,7 @@ def run(t, candidate=None):
         return dict(status="SPEC_GAP", gap=t.gap)
     return bounded(dict(source=t.source, spec=t.spec, deepseek=False,
                         candidates=None if candidate is None else json.dumps([candidate]),
-                        budget_ms=BUDGET, bound=BOUND))
+                        budget_ms=BUDGET, bound=BOUND, classic=classic))
 
 
 def profile(result):

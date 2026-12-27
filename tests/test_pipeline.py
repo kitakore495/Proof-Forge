@@ -58,7 +58,10 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(analyze(source, impossible)["status"], "INVALID_SPEC")
 
     def test_local_model_and_stride(self):
-        data = run("stairs", candidates=read("stairs_candidates.json"))
+        current = run("stairs", candidates=read("stairs_candidates.json"))
+        self.assertEqual(current["selected"]["method"], "compose")
+        self.assertEqual(current["status"], "PROVED")
+        data = run("stairs", candidates=read("stairs_candidates.json"), classic=True)
         self.assertEqual(data["selected"]["method"], "candidate#1+stride")
         self.assertEqual(verify(build(parse(read("stairs.py")), data["proof"])).verdict, "PROVED")
 

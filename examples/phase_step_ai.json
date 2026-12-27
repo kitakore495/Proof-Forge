@@ -1,0 +1,6 @@
+[
+  {
+    "invariant": "n >= 0 and n <= old_n and code >= 0 and code < 8 and code == (2 + 3 * (old_n - n)) % 8",
+    "rank": "n"
+  }
+]

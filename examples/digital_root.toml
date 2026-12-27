@@ -1,0 +1,3 @@
+[contract]
+requires = "old_n >= 0"
+ensures = "(old_n == 0 and result == 0) or (old_n > 0 and result == 1 + (old_n - 1) % 9)"

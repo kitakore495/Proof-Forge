@@ -1,0 +1,6 @@
+[
+  {
+    "invariant": "n >= 0 and n <= old_n and limit >= 0 and limit == old_limit and total >= 0 and total <= 2 * (old_n - n) and total <= 2 * ((limit + 1) // 2)",
+    "rank": "n"
+  }
+]

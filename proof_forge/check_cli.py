@@ -11,12 +11,13 @@ from time import monotonic
 
 import z3
 
+from . import __version__, recheck
 from .pipeline import analyze
 
 
 CODES = {"PROVED": 0, "UNKNOWN": 1, "INVALID_SPEC": 2, "CHECK_ERROR": 2,
          "INPUT_ERROR": 2, "DISPROVED": 3}
-LABELS = {"direct": "直接验证", "supplied": "手写线索", "affine": "仿射等式",
+LABELS = {"compose": "反模型引导的组合归纳", "direct": "直接验证", "supplied": "手写线索", "affine": "仿射等式",
           "recover_div": "整除恢复", "balance": "变化量", "base": "基础模板",
           "lift": "剩余工作量", "stride": "固定步长", "template": "模板补强",
           "rank": "修订度量", "deepseek": "DeepSeek", "replay": "反例搜索"}
@@ -37,6 +38,19 @@ def worker():
     try:
         job = json.load(sys.stdin.buffer)
         data = tomllib.loads(job["spec"])
+        original_spec = job["spec"]
+        raw = job.pop("recheck", None)
+        if raw is not None:
+            if job["deepseek"] or job["candidates"] is not None:
+                raise ValueError("复查不接受外部候选")
+            archive = recheck.load_report(job["source"], original_spec, raw)
+            if "contract" in data:
+                result = recheck.integer_report(job["source"], original_spec, archive,
+                                                min(5000, job["budget_ms"]))
+                send(result, True)
+                return
+            job["spec"] = recheck.sequence_spec(original_spec, archive)
+            job["bound"] = 0
         if "interval" in data:
             from .interval import analyze as analyze_interval
             if job["deepseek"] or job["candidates"] is not None:
@@ -62,7 +76,10 @@ def worker():
                                   candidates=job["candidates"])
         else:
             result = analyze(**job, progress=send)
-    except (ValueError, SyntaxError, RecursionError) as exc:
+        result.update(version=__version__, identity=recheck.identity(job["source"], original_spec))
+        if raw is not None:
+            result["rechecked"] = "list"
+    except (ValueError, SyntaxError, RecursionError, KeyError, IndexError, AttributeError, TypeError) as exc:
         result = dict(status="INPUT_ERROR", reason=str(exc))
     except z3.Z3Exception:
         result = dict(status="CHECK_ERROR", reason="Z3 无法完成检查")
@@ -236,6 +253,25 @@ def explain(data):
                 lines.append(f"至多 {evidence['depth']} 轮未找到真实错误，仍不能据此证明正确。")
             elif evidence:
                 lines.append("反例检查未完成  " + evidence["status"])
+    if data.get("rechecked") == "integer":
+        lines.append(f"离线复查  输入域 {data['domain']}，验证条件 {data['checks']}")
+        if "minimum" in data:
+            lines.append(f"已复核最少补充 {data['minimum']} 条（固定基础、度量和报告候选集合）。")
+    elif data.get("rechecked") == "exhausted":
+        lines.append(f"已复核候选集合不足。固定基础与度量，{data['pool_size']} 条候选的任何组合都无法完成证明。")
+        lines.append("程序正确性仍未决，其他线索可能有效。")
+    elif data.get("rechecked") == "list":
+        lines.append("已按原目标离线重跑列表归纳。")
+    trace = data.get("composition")
+    if trace and status == "PROVED" and trace["outcome"] == "minimum":
+        lines.append(f"固定基础与度量，从 {len(trace['pool'])} 条候选中最少补充 {len(trace['chosen'])} 条。")
+        for i in trace["chosen"]:
+            item = trace["pool"][i]
+            lines.append(f"  [{item['origin']}] {item['text']}")
+    elif trace and status == "UNKNOWN":
+        lines.append({"exhausted": "固定基础与度量下，当前候选的任何合取都不足以证明。",
+                      "round_limit": "组合搜索达到轮次上限。",
+                      "solver_unknown": "组合搜索的求解结果未决。"}.get(trace["outcome"], "组合未决。"))
     if "boundary" in data:
         stats = data["boundary"]
         lines.append(f"边界探测  {stats['tried']} 个合法输入，{stats['limited']} 个达到轮数上限。")
@@ -264,13 +300,18 @@ def main(argv):
     group.add_argument("--candidates", type=Path, help="本地方法未证时尝试离线候选 JSON")
     group.add_argument("--deepseek", action="store_true",
                        help="本地未证时允许向 DeepSeek 发送程序和规约，至多一次付费请求")
+    group.add_argument("--recheck", type=Path, help="按当前源码与原始规约复查 v4 获证或候选耗尽报告")
+    parser.add_argument("--classic", action="store_true", help="停用 v4 整数循环组合搜索，用于对照")
+    parser.add_argument("--html", type=Path, help="输出可离线阅读的证明笔记")
     parser.add_argument("--json", type=Path, help="把检查过程写入新 JSON 文件")
     parser.add_argument("--save-proof", type=Path, help="仅在证明通过时写入新 TOML 文件")
     args = parser.parse_args(argv)
     if (args.bound is not None and not 0 <= args.bound <= 1000) or not 1 <= args.budget_ms <= 3600000:
         parser.error("要求 0 ≤ bound ≤ 1000 且 1 ≤ budget-ms ≤ 3600000")
     try:
-        outputs = [p.resolve() for p in (args.json, args.save_proof) if p]
+        if args.recheck and (args.save_proof or args.classic):
+            raise ValueError("复查不能同时使用 --save-proof 或 --classic")
+        outputs = [p.resolve() for p in (args.json, args.save_proof, args.html) if p]
         if len(outputs) != len(set(outputs)) or any(p.exists() for p in outputs):
             raise ValueError("输出路径必须不同，且不能覆盖已有文件")
         spec = args.spec or args.file.with_suffix(".toml")
@@ -278,10 +319,16 @@ def main(argv):
             raise ValueError(f"找不到 {spec}。请提供同名 TOML 或 --spec，也可以先运行 python -m proof_forge spec '{args.file}'。")
         job = dict(source=args.file.read_text(encoding="utf-8-sig"),
                    spec=spec.read_text(encoding="utf-8-sig"), bound=args.bound,
-                   budget_ms=args.budget_ms, deepseek=args.deepseek,
+                   budget_ms=args.budget_ms, deepseek=args.deepseek, classic=args.classic,
+                   recheck=args.recheck.read_text(encoding="utf-8-sig") if args.recheck else None,
                    candidates=args.candidates.read_text(encoding="utf-8-sig") if args.candidates else None)
         data = bounded(job)
         print(explain(data))
+        if args.html:
+            from .notebook import render
+            with args.html.open("x", encoding="utf8") as out:
+                out.write(render(data, explain(data)))
+            print("证明笔记  " + str(args.html))
         if args.json:
             with args.json.open("x", encoding="utf8") as out:
                 json.dump(data, out, ensure_ascii=False, indent=2)

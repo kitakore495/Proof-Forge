@@ -20,7 +20,11 @@ FIELDS = {"index", "value", "left", "right", "total", "length"}
 
 
 def reduction(node, names):
-    """Only final expressions may combine counts using binary min/max."""
+    """Total integer result expressions over counters, also used by the contract."""
+    if isinstance(node, ast.IfExp):
+        return Expr(node.lineno, "select", (condition(node.test, names),
+                                            reduction(node.body, names),
+                                            reduction(node.orelse, names)))
     if isinstance(node, ast.Call):
         if (not isinstance(node.func, ast.Name) or node.func.id not in {"min", "max"}
                 or node.keywords or len(node.args) != 2):
@@ -36,6 +40,18 @@ def parse(source, counting=False, multiple=False):
     params = [a.arg for a in fn.args.args[1:]]
     if FIELDS.intersection(params):
         raise ValueError("外部参数名与内置规约字段冲突")
+    # A final chain of guarded returns is equivalent to nested conditionals.
+    # Never lower arbitrary statements or early exits from inside the scan.
+    result = fn.body[-1].value
+    if multiple:
+        while len(fn.body) >= 3 and isinstance(fn.body[-2], ast.If):
+            branch = fn.body[-2]
+            if (branch.orelse or len(branch.body) != 1
+                    or not isinstance(branch.body[0], ast.Return)
+                    or branch.body[0].value is None):
+                raise ValueError("遍历后的 if 只能包含一个整数返回值，不支持 else")
+            result = ast.copy_location(ast.IfExp(branch.test, branch.body[0].value, result), branch)
+            del fn.body[-2]
     if len(fn.body) < 2 or not isinstance(fn.body[-2], ast.For):
         raise ValueError("需要末尾 for 和无解返回值")
     loop = fn.body[-2]
@@ -72,7 +88,7 @@ def parse(source, counting=False, multiple=False):
         base[stmt.targets[0].id] = (total if call(stmt.value, "sum")
                                     else length if call(stmt.value, "len")
                                     else term(integer(stmt.value, set(base)), base))
-    miss = (reduction if multiple else integer)(fn.body[-1].value, set(base))
+    miss = (reduction if multiple else integer)(result, set(base))
     if counting:
         body, _ = block(loop.body, set(base) | {idx, item})
 
@@ -104,6 +120,15 @@ def context(i, x, left, total, length):
     return dict(index=i, value=x, left=left, total=total, right=total-left-x, length=length)
 
 
+def observations(expr):
+    """Expose unary count residues and comparisons used in the result."""
+    if (expr.op in {"%", "==", "!=", "<", "<=", ">", ">="}
+            and expr.args[0].op == "var" and expr.args[1].op == "int"):
+        yield expr
+    for arg in expr.args:
+        yield from observations(arg)
+
+
 def prove(total, length, base, visit, miss, predicates, output, info):
     state = {k: z3.FreshInt("var") for k in base}
     i, x, left = (z3.FreshInt(k) for k in ("index", "item", "left"))
@@ -118,6 +143,7 @@ def prove(total, length, base, visit, miss, predicates, output, info):
     entry = (*base.values(), total, length, zero, zero)
     following = (*after.values(), total, length, i+1, left+x)
     names = [*state, "@total", "@length", "@index", "@left"]
+    hit_start = len(current)
     if counting:
         for key, match in matches.items():
             hits[key] = z3.FreshInt("hits")
@@ -127,6 +153,24 @@ def prove(total, length, base, visit, miss, predicates, output, info):
             names.append("@" + key)
     else:
         match = matches["hits"]
+    def bounds(values):
+        return z3.And(*[values[j] >= 0 for j in range(hit_start, hit_start + len(hits))])
+
+    if info.get("counts"):
+        # Every feature is a pure function recomputed on all three tuples.
+        # No free symbols or assumed recurrences for derived observations.
+        def lift(expr, values):
+            env = dict(zip(hits, values[hit_start:hit_start + len(hits)], strict=True))
+            value = term(expr, env)
+            return z3.If(value, 1, 0) if z3.is_bool(value) else value
+
+        for expr in dict.fromkeys(observations(output)):
+            if len(current) >= 32:
+                break
+            current += (lift(expr, current),)
+            entry += (lift(expr, entry),)
+            following += (lift(expr, following),)
+            names.append("@" + str(expr))
     domain = length >= info["min_length"]
     active = z3.And(domain, i >= 0, i < length)
 
@@ -140,7 +184,8 @@ def prove(total, length, base, visit, miss, predicates, output, info):
         return solver.model() if status == z3.sat else None
 
     try:
-        rows = affine.infer_rows(current, domain, entry, z3.And(active, z3.Not(stop)), following, check)
+        rows = affine.infer_rows(current, domain, entry, z3.And(active, bounds(current), z3.Not(stop)),
+                                 following, check)
     except TimeoutError as exc:
         info["checks"]["infer"] = str(exc)
         return False
@@ -148,7 +193,7 @@ def prove(total, length, base, visit, miss, predicates, output, info):
     info["relations"] = [affine.render(row, labels) for row in rows]
 
     def invariant(values):
-        return z3.And(*affine.equations(rows, values))
+        return z3.And(bounds(values), *affine.equations(rows, values))
 
     # At entry no index precedes 0. A continuing step extends the excluded
     # prefix by exactly the current non-match. At exhaustion left == total.

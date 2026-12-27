@@ -20,6 +20,8 @@ def evaluate(expr, env):
         return env[expr.value]
     if op == "int":
         return expr.value
+    if op == "select":
+        return evaluate(args[1] if evaluate(args[0], env) else args[2], env)
     if op == "and":
         return all(evaluate(arg, env) for arg in args)
     if op == "or":

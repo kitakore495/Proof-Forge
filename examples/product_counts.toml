@@ -1,0 +1,4 @@
+[counts]
+min_length = 1
+when = { zeros = "value == 0", negatives = "value < 0" }
+result = "0 if zeros > 0 else (1 if negatives % 2 == 0 else -1)"

@@ -2,6 +2,30 @@
 
 把一段受限 Python 函数和人工确认的规约交给验证器。程序先从 AST 构建整数状态转移，尝试寻找循环不变量和终止度量，再由 Z3 独立检查。线索可以来自模板、离线模型回答或人工。验证失败时，系统尝试重放实际错误输入。
 
+## v3.26 · 同一规约检查不同写法
+
+[1822 数组元素积的符号](https://leetcode.com/problems/sign-of-the-product-of-an-array/) 有两份自写解答。[第一份](examples/product_counts.py)统计零和负数的个数，[第二份](examples/product_flags.py)只记录是否有零和负数个数的奇偶性。两者共用以下规约。
+
+```toml
+[counts]
+min_length = 1
+when = { zeros = "value == 0", negatives = "value < 0" }
+result = "0 if zeros > 0 else (1 if negatives % 2 == 0 else -1)"
+```
+
+规约作者确认乘积符号可以化为上述分类。工具检查受限整数程序是否符合分类规约。它从结果中提取单个计数与常数的比较或取余，作为额外观察量。比如负数个数可能很大，程序却只需保存它除以二的余数。候选关系和计数非负性都要通过初始化和保持检查。
+
+支持遍历后的连续单行条件返回及最终 return，支持结果里的条件表达式。循环内提前退出和任意分支语句仍不属于此模式。观察量受原有 32 维推断上限约束。
+
+```powershell
+python -m proof_forge check examples/product_counts.py --bound 0
+python -m proof_forge check examples/product_flags.py --bound 0
+python -m experiments.branch_audit
+python -m experiments.joint_review
+```
+
+[整数循环独立实验](experiments/joint_review.md)比较了同一程序中修改基础关系、修改模型回答及两者轮换三种方式。新组有四个程序进入局部修复，前两种策略各修复同一个程序，轮换策略在八个候选内没有修复成功。
+
 ## v3.25 · 一次遍历组合多个计数
 
 例如 [2529 正负数最大计数](https://leetcode.com/problems/maximum-count-of-positive-integer-and-negative-integer/) 的[原程序](examples/larger_count.py)，用两个条件和一个结果表达式描述。

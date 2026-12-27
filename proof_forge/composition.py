@@ -118,11 +118,23 @@ def observations(loop, trace, indices):
     return rows
 
 
-def compose(fn, contract, seed, pool, remaining):
+def compose(fn, contract, seed, pool, remaining, *, reuse=()):
+    """Reuse only ground assignments. Rebuild each cut in the NEW space.
+
+    Previously selected indices must still denote the same facts. No old
+    UNSAT result, Boolean cut or minimum bound is imported.
+    """
     if not eligible(seed.report) or len(pool) > 64:
         raise ValueError("composition requires an inductive exit-only seed and at most 64 facts")
     space = Space(seed.model, pool)
     trace = dict(base=seed.invariant, rank=seed.rank, pool=pool, samples=[], rounds=0)
+    if len(reuse) > MAX_ROUNDS * 5:
+        raise ValueError("too many archived samples")
+    for sample in reuse:
+        space.learn(sample)
+        trace["samples"].append(sample)
+    if reuse:
+        trace["reused"] = len(reuse)
     trial, selected, size = seed, [], 0
     for iteration in range(MAX_ROUNDS + 1):
         trace["rounds"] += 1
@@ -138,8 +150,12 @@ def compose(fn, contract, seed, pool, remaining):
             # Free variables absent from this VC can be completed arbitrarily.
             values = {str(x): check.assignment.get(str(x), 0) for x in space.symbols}
             sample = dict(obligation=name, values=values, choice=selected)
-            space.learn(sample)
-            trace["samples"].append(sample)
+            if sample not in trace["samples"]:
+                if len(trace["samples"]) >= MAX_ROUNDS * 5:
+                    trace["outcome"] = "round_limit"
+                    return None, trace
+                space.learn(sample)
+                trace["samples"].append(sample)
             evidence = True
         if not evidence:
             trace["outcome"] = "solver_unknown"

@@ -1,7 +1,8 @@
 """Infer relations on a product of the implementation and reference machines."""
 import ast
 import json
-from itertools import islice, permutations
+from itertools import combinations, islice, permutations
+from time import monotonic
 
 import z3
 
@@ -70,6 +71,64 @@ def parse_rules(rules, names):
 def holds(parsed, env, aliases, refs):
     scope = {**env, **dict(zip(aliases, refs, strict=True))}
     return z3.And(*(term(expr, scope) for expr in parsed))
+
+
+def envelopes(variables, aliases):
+    """Represent piecewise extrema in the ordinary relation language."""
+    for ref in aliases:
+        for name in variables:
+            yield f"{ref} == {name}"
+    for ref in aliases:
+        pairs = [(ref, a, b) for a, b in combinations([*variables, "0"], 2)]
+        pairs.extend((name, ref, "0") for name in variables)
+        for out, a, b in pairs:
+            for op in (">=", "<="):
+                yield (f"{out} {op} {a} and {out} {op} {b} and "
+                       f"({out} == {a} or {out} == {b})")
+
+
+def prune(variables, aliases, entry, current, following, domain):
+    """Houdini elimination. Surviving hypotheses still need all three VCs."""
+    rules = [r for r in islice(envelopes(variables, aliases), 96) if len(r) <= 1024]
+    names = set(variables) | set(aliases)
+    expressions = [parse_rules([r], names)[0] for r in rules]
+    def terms(pair):
+        env, ref = pair
+        scope = {**env, **dict(zip(aliases, ref, strict=True))}
+        return [term(expr, scope) for expr in expressions]
+
+    start, before, after = map(terms, (entry, current, following))
+    keep = list(range(len(rules)))
+    end = monotonic() + 0.8
+    for step, targets in enumerate((start, after)):
+        while keep:
+            ms = int((end - monotonic()) * 1000)
+            if ms < 1:
+                return []
+            solver = z3.Solver()
+            solver.set(timeout=ms)
+            if step:
+                solver.add(domain, *(before[i] for i in keep))
+            solver.add(z3.Not(z3.And(*(targets[i] for i in keep))))
+            status = solver.check()
+            if status == z3.unsat:
+                break
+            if status != z3.sat:
+                return []
+            model = solver.model()
+            keep = [i for i in keep if z3.is_true(model.eval(targets[i], model_completion=True))]
+    # Drop redundant descriptions, preferring plain equalities. A timeout
+    # here only retains extra rules. The caller checks the resulting set.
+    for i in reversed(keep.copy()):
+        ms = int((end - monotonic()) * 1000)
+        if ms < 1 or len(keep) == 1:
+            break
+        solver = z3.Solver()
+        solver.set(timeout=ms)
+        solver.add(domain, z3.Not(before[i]), *(before[j] for j in keep if j != i))
+        if solver.check() == z3.unsat:
+            keep.remove(i)
+    return [rules[i] for i in keep[:32]]
 
 
 def propose(source, description, variables, aliases, info):

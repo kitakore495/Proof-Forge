@@ -1,0 +1,27 @@
+{
+  "identity": "2cb92c09855042d20385f729466c7fb266fbe4c6668579261bfbe8f902dd7c3c",
+  "prompt_hash": "f4b6604850b297b2df37c19105fbce222d46c580b7973d499f29fd156449edd4",
+  "model": "deepseek-flash",
+  "usage": {
+    "prompt_tokens": 224,
+    "completion_tokens": 37,
+    "total_tokens": 261,
+    "prompt_tokens_details": {
+      "cached_tokens": 0
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 0,
+      "safety_tokens": 0
+    },
+    "prompt_cache_hit_tokens": 0,
+    "prompt_cache_miss_tokens": 224
+  },
+  "answer": {
+    "relations": [
+      "gain - 5 == R1",
+      "rest - 5 == R0",
+      "gain == R1 + 5",
+      "rest == R0 + 5"
+    ]
+  }
+}

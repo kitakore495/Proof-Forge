@@ -11,6 +11,7 @@ from . import ranges, relations
 from .core import query
 from .counterexample import _native
 from .frontend import block, integer
+from .ir import Expr
 from .symbolic import execute, term
 from .stream import Stream
 
@@ -194,7 +195,16 @@ def parse_scan(source, kind):
     if len(fn.body) < 3 or not isinstance(fn.body[-2], ast.For):
         raise ValueError("需要初始化、for 元素 in 列表、末尾 return")
     initial, item, body = prefix(fn, arr, -2, kind in EMPTY)
-    result = integer(fn.body[-1].value, set(initial))
+    value = fn.body[-1].value
+    if (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+            and value.func.id in ("min", "max") and len(value.args) == 2 and not value.keywords):
+        op = value.func.id
+        if op in (fn.name, arr) or any(isinstance(n, ast.Name) and n.id == op
+                                       and isinstance(n.ctx, ast.Store) for n in ast.walk(fn)):
+            raise ValueError("不能遮蔽返回表达式中的内置函数")
+        result = Expr(value.lineno, op, tuple(integer(arg, set(initial)) for arg in value.args))
+    else:
+        result = integer(value, set(initial))
     return fn.name, arr, initial, item, body, result
 
 
@@ -320,6 +330,12 @@ def analyze_scan(source, spec, bound, *, mode="ranges", deepseek=False, candidat
         if bounds:
             rules = list(dict.fromkeys(equalities + bounds))
             if attempt("ranges", rules[:32]):
+                return info
+
+        if mode == "ranges" and len(initial) <= 10 and len(aliases) <= 8:
+            rules = relations.prune(variables, aliases, (base, initial_ref), (variables, refs),
+                                    (after, next_ref), domain(refs))
+            if rules and attempt("envelope", rules):
                 return info
 
         # Post-hoc experimental control, never enabled in the default pipeline.

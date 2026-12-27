@@ -98,7 +98,8 @@ def bounded(job):
                            input=json.dumps(job).encode(), capture_output=True,
                            env=env, timeout=job["budget_ms"] / 1000)
         if p.returncode:
-            return dict(status="CHECK_ERROR", reason="验证进程异常退出")
+            return dict(status="CHECK_ERROR", worker_exit_code=p.returncode,
+                        reason=f"验证进程异常退出，退出码 {p.returncode}")
         last = json.loads(p.stdout.splitlines()[-1])
         if not last["final"]:
             return dict(status="CHECK_ERROR", reason="验证报告不完整")
@@ -216,7 +217,7 @@ def explain(data):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，有限列表每轮消耗一个元素。")
         if status == "PROVED":
-            methods = {"finite": "有限集合实验", "ranges": "归纳范围推断", "direct": "变量匹配", "affine": "仿射关系", "projection": "返回表达式",
+            methods = {"envelope": "前缀极值关系筛选", "finite": "有限集合实验", "ranges": "归纳范围推断", "direct": "变量匹配", "affine": "仿射关系", "projection": "返回表达式",
                        "deepseek": "DeepSeek 提议", "offline": "离线关系", "supplied": "已保存关系"}
             lines.append("证明线索  " + methods[data["method"]])
             lines.append("前缀不变量  " + "，".join(data["relations"]))

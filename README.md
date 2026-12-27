@@ -2,6 +2,20 @@
 
 把一段受限 Python 函数和人工确认的规约交给验证器。程序先从 AST 构建整数状态转移，尝试寻找循环不变量和终止度量，再由 Z3 独立检查。线索可以来自模板、离线模型回答或人工。验证失败时，系统尝试重放实际错误输入。
 
+## v3.24 · 按失败义务反馈
+
+[诊断器](proof_forge/refinement.py)从求解器结果中选择一个局部反模型，复核赋值，按失败类型生成建议。实验入口默认离线，未开启自动联网重试。
+
+```powershell
+python -m experiments.adaptive_review
+python -m experiments.literal_review
+python -m experiments.fresh_review
+```
+
+[实验记录](experiments/adaptive_review.md)包含全部对照与局限。11 份旧失败候选中，普通重试通过 0 份，诊断反馈通过 2 份，均来自同一程序。事后调整单个常数也能修好该程序。
+
+另测四份[自写解答](experiments/fresh_review.py)，与原 21 份分开。[1295](https://leetcode.com/problems/find-numbers-with-even-number-of-digits/description/) 在题面 1 到 100000 的范围内，偶数位对应 10 到 99、1000 到 9999 和 100000。验证器证明程序符合这组三段计数规约，位数到区间的转换由人确认。[441](https://leetcode.com/problems/arranging-coins/description/) 的三角数规约含变量乘法，解析被拒。[2529](https://leetcode.com/problems/maximum-count-of-positive-integer-and-negative-integer/description/) 需要合并两种计数，[1539](https://leetcode.com/problems/kth-missing-positive-number/description/) 需要对缺失元素的排名作规约，均保留缺口。没有把未建模的问题算成错误程序。
+
 ## v3.23 · 外部整数参数与有序区间
 
 在项目根目录用已安装依赖的 Python 执行。三个例子从同名 TOML 读取已确认的规约。

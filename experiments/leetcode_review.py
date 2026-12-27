@@ -16,7 +16,8 @@ BUDGET = 15000
 
 
 def digest(t):
-    obj = dict(**asdict(t), bound=BOUND, budget=BUDGET, url=URLS[t.number])
+    # Additional control cases can be synthetic and have no platform URL.
+    obj = dict(**asdict(t), bound=BOUND, budget=BUDGET, url=URLS.get(t.number))
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 
 

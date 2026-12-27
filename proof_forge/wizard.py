@@ -19,7 +19,22 @@ OPTIONS = {
 }
 OPTIONS.update({f"至少跳过{k}项的最大总和": key for key, k in GAPS.items()})
 COMPOSED = dict(EXAMPLES.values())
-MENU = [*OPTIONS, "每页 K 条", "每 K 个得 V 分", "除以 K 的余数", "单败淘汰赛场数", *PRESETS, *COMPOSED]
+INTERVAL = {"有序列表首个等于目标的位置": "first_equal",
+            "有序列表首个大于等于目标的位置": "lower",
+            "有序列表首个大于目标的位置": "upper"}
+MENU = [*OPTIONS, "每页 K 条", "每 K 个得 V 分", "除以 K 的余数", "单败淘汰赛场数",
+        *PRESETS, *COMPOSED, *INTERVAL]
+
+
+def ordered_answer(kind, args):
+    if (not isinstance(args, list) or len(args) != 2 or not isinstance(args[0], list)
+            or len(args[0]) > 64 or type(args[1]) is not int
+            or any(type(v) is not int for v in args[0]) or sorted(args[0]) != args[0]):
+        raise ValueError("请用 [非降序整数列表,目标整数]，列表最多 64 项")
+    xs, target = args
+    if kind == "first_equal":
+        return xs.index(target) if target in xs else -1
+    return sum(v < target if kind == "lower" else v <= target for v in xs)
 
 
 def choose(examples):
@@ -28,6 +43,9 @@ def choose(examples):
         for example in examples:
             left, _, right = example.partition("=")
             xs, wanted = json.loads(left), json.loads(right)
+            if isinstance(xs, list) and xs and isinstance(xs[0], list):
+                ordered_answer("lower", xs)
+                continue  # candidate-specific validation in preview
             if isinstance(xs, list):
                 if len(xs) > 64 or any(type(x) is not int for x in xs) or type(wanted) is not int:
                     raise ValueError("请提供最多 64 个整数和一个整数答案")
@@ -62,6 +80,12 @@ def choose(examples):
 
 def draft(source, goal):
     goal = goal.replace(" ", "")
+    if goal in INTERVAL:
+        from .interval import DESCRIPTIONS, parse as parse_search
+        kind = INTERVAL[goal]
+        samples = [[[], 3], [[1, 3, 3, 6], 3], [[1, 3], 2], [[1, 3], 5]]
+        return (parse_search(source).name, "非降序整数列表，" + DESCRIPTIONS[kind],
+                f'[interval]\ngoal = "{kind}"\n', samples, lambda a: ordered_answer(kind, a))
     if goal in COMPOSED:
         name, *_ = parse_scan(source, "compose")
         expression = COMPOSED[goal]
@@ -143,7 +167,9 @@ def preview(name, description, samples, oracle, examples):
     lines.append("请核对题意  " + description)
     lines.append("以下是题目要求的答案，尚未运行你的解法。")
     for sample in samples:
-        lines.append(f"  {name}({sample}) → {oracle(sample)}")
+        args = (f"{sample[0]}, {sample[1]}" if isinstance(sample, list) and sample
+                and isinstance(sample[0], list) else str(sample))
+        lines.append(f"  {name}({args}) → {oracle(sample)}")
     for example in examples:
         left, _, right = example.partition("=")
         wanted = json.loads(right)

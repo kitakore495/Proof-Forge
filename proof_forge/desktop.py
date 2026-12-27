@@ -37,6 +37,8 @@ def summary(result):
         return "已证明符合要求", "对所有符合已确认条件的输入，解答都会结束并给出正确结果。"
     if status == "DISPROVED":
         ev = result["evidence"]
+        if ev.get("status") == "INDEX_ERROR":
+            return "已重放下标越界", explain(result)
         text = f"输入   {', '.join(map(str, ev['inputs']))}\n实际答案   {ev['actual']}"
         if ev.get("expected") is not None:
             text += f"\n正确答案   {ev['expected']}"

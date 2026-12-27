@@ -115,19 +115,26 @@ class ExtremumAssignments(ast.NodeTransformer):
         return ast.fix_missing_locations(ast.copy_location(branch, node))
 
 
-def scan_function(source):
+def scan_function(source, *, parameters=False):
     tree = ast.parse(source)
     compile(tree, "<scan>", "exec")
     if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
         raise ValueError("请只提供一个列表函数")
     fn = tree.body[0]
     args = fn.args
-    if (fn.decorator_list or getattr(fn, "type_params", ()) or len(args.args) != 1
+    if (fn.decorator_list or getattr(fn, "type_params", ()) or not args.args
+            or (not parameters and len(args.args) != 1)
+            or any(a.annotation and ast.unparse(a.annotation) != "int" for a in args.args[1:])
             or args.posonlyargs or args.defaults or args.vararg or args.kwarg or args.kwonlyargs
             or (fn.returns and ast.unparse(fn.returns) != "int")
             or (args.args[0].annotation and ast.unparse(args.args[0].annotation) != "list[int]")):
-        raise ValueError("列表函数只接受一个参数，可标注 list[int]，返回 int")
+        raise ValueError("参数须为整数列表及本模式支持的整数参数，返回 int")
     arr = args.args[0].arg
+    extra = {a.arg for a in args.args[1:]}
+    if extra & {"len", "sum", "enumerate"} or any(
+            isinstance(n, ast.Name) and n.id in extra and isinstance(n.ctx, ast.Store)
+            for n in ast.walk(fn)):
+        raise ValueError("外部整数参数必须只读，不得遮蔽内置函数")
     if not isinstance(fn.body[-1], ast.Return) or fn.body[-1].value is None:
         raise ValueError("需要在函数末尾返回整数")
     if any(isinstance(n, ast.Name) and n.id == arr and isinstance(n.ctx, ast.Store)

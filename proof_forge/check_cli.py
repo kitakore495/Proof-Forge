@@ -37,7 +37,13 @@ def worker():
     try:
         job = json.load(sys.stdin.buffer)
         data = tomllib.loads(job["spec"])
-        if "first_match" in data or "count_match" in data:
+        if "interval" in data:
+            from .interval import analyze as analyze_interval
+            if job["deepseek"] or job["candidates"] is not None:
+                raise ValueError("有序区间仅支持本地证明，未发送解答")
+            bound = 8 if job["bound"] is None else job["bound"]
+            result = analyze_interval(job["source"], job["spec"], bound)
+        elif "first_match" in data or "count_match" in data:
             from .first_match import analyze as analyze_first
             if job["deepseek"] or job["candidates"] is not None:
                 raise ValueError("下标扫描仅支持本地证明，未发送解答")
@@ -105,6 +111,9 @@ def explain(data):
         lines.append("总时间预算耗尽，未完成检查。可提高 --budget-ms。")
     elif status == "INVALID_SPEC":
         lines.append("不存在满足前置条件的输入，请检查 requires。")
+    elif status == "DISPROVED" and evidence.get("status") == "INDEX_ERROR":
+        args = ", ".join(map(str, evidence["inputs"]))
+        lines.append(f"已重放 {data['function']}({args})，退出后访问越界，Python 抛出 IndexError。")
     elif status == "DISPROVED":
         args = ", ".join(map(str, evidence["inputs"]))
         lines.append(f"已重放 {data['function']}({args})，Python 和中间表示均返回 {evidence['actual']}。")
@@ -113,6 +122,20 @@ def explain(data):
             lines.append(f"规约期望 {evidence['expected']}，执行循环 {evidence['depth']} 轮。")
     elif status == "CHECK_ERROR" and evidence:
         lines.append("重放异常，停止判断。 " + evidence["status"] + " " + evidence["detail"])
+    elif data.get("interval") and status in ("PROVED", "UNKNOWN"):
+        lines.append(data["contract"]["ensures"])
+        if status == "PROVED":
+            p = data["interval_proof"]
+            right = p["right"] + (" + 1" if p["shift"] else "")
+            lines.append(f"0 ≤ {p['left']} ≤ 分界点 ≤ {right} ≤ 列表长度。")
+            lines.append("下标安全、区间保持、宽度严格递减及最终返回均已证。")
+        else:
+            p = max(data["attempts"], key=lambda a: len(a["checks"]))
+            lines.append(f"未证条件 {p['failed']}，局部状态不能直接判作程序错误。")
+            if data.get("index_warning"):
+                lines.append("观察到非标准下标，未确认 Python 错误。")
+            if data.get("repeated_state"):
+                lines.append("观察到重复状态，终止未证。")
     elif (data.get("first_match") or data.get("count_match")) and status in ("PROVED", "UNKNOWN"):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，按下标顺序遍历有限列表。")
@@ -262,7 +285,7 @@ def main(argv):
         if args.save_proof and data["status"] == "PROVED":
             with args.save_proof.open("x", encoding="utf8") as out:
                 out.write(data["proof"])
-            is_list = any(data.get(k) for k in ("sequence", "frequency", "first_match", "count_match"))
+            is_list = any(data.get(k) for k in ("sequence", "frequency", "first_match", "count_match", "interval"))
             print(("列表规约（用 check 重新归纳）  " if is_list else "证明线索  ") + str(args.save_proof))
         return CODES[data["status"]]
     except (ValueError, OSError) as exc:

@@ -14,8 +14,14 @@ from .sequence import scan_function
 from .symbolic import execute, term
 
 
+FIELDS = {"index", "value", "left", "right", "total", "length"}
+
+
 def parse(source, counting=False):
-    fn, arr = scan_function(source)
+    fn, arr = scan_function(source, parameters=True)
+    params = [a.arg for a in fn.args.args[1:]]
+    if FIELDS.intersection(params):
+        raise ValueError("外部参数名与内置规约字段冲突")
     if len(fn.body) < 2 or not isinstance(fn.body[-2], ast.For):
         raise ValueError("需要末尾 for 和无解返回值")
     loop = fn.body[-2]
@@ -38,7 +44,7 @@ def parse(source, counting=False):
         raise ValueError("下标与元素不能同名")
     total = z3.FreshInt("total")
     length = z3.FreshInt("length")
-    base = {}
+    base = {k: z3.FreshInt("parameter") for k in params}
     for stmt in fn.body[:-2]:
         if (not isinstance(stmt, ast.Assign) or len(stmt.targets) != 1
                 or not isinstance(stmt.targets[0], ast.Name) or stmt.targets[0].id in (idx, item)):
@@ -54,7 +60,7 @@ def parse(source, counting=False):
             following = execute(body, {**state, idx: i, item: x})
             return z3.BoolVal(False), z3.IntVal(0), {k: following[k] for k in base}
 
-        return fn.name, total, length, base, advance, miss
+        return fn.name, params, total, length, base, advance, miss
     branches = [j for j, s in enumerate(loop.body) if isinstance(s, ast.If)
                 and not s.orelse and len(s.body) == 1 and isinstance(s.body[0], ast.Return)]
     if len(branches) != 1:
@@ -71,7 +77,7 @@ def parse(source, counting=False):
         following = execute(after, here)
         return term(guard, here), term(answer, here), {k: following[k] for k in base}
 
-    return fn.name, total, length, base, visit, miss
+    return fn.name, params, total, length, base, visit, miss
 
 
 def context(i, x, left, total, length):
@@ -82,7 +88,8 @@ def prove(total, length, base, visit, miss, predicate, info):
     state = {k: z3.FreshInt("var") for k in base}
     i, x, left = (z3.FreshInt(k) for k in ("index", "item", "left"))
     stop, answer, after = visit(state, i, x)
-    match = term(predicate, context(i, x, left, total, length))
+    frozen = {k: state[k] for k in info["parameters"]}
+    match = term(predicate, {**frozen, **context(i, x, left, total, length)})
     zero = z3.IntVal(0)
     counting = info["count_match"]
     hits = z3.FreshInt("hits")
@@ -143,6 +150,7 @@ def prove(total, length, base, visit, miss, predicate, info):
 
 def replay(source, total, length, base, visit, miss, predicate, info):
     counting = info["count_match"]
+    frozen = {k: base[k] for k in info["parameters"]}
     for n in range(info["min_length"], info["search_limit"]+1):
         xs = [z3.FreshInt("input") for _ in range(n)]
         state = base
@@ -151,7 +159,8 @@ def replay(source, total, length, base, visit, miss, predicate, info):
         for j, x in enumerate(xs):
             i = z3.IntVal(j)
             stop, answer, state = visit(state, i, x)
-            steps.append((stop, answer, term(predicate, context(i, x, left, total, length))))
+            env = {**frozen, **context(i, x, left, total, length)}
+            steps.append((stop, answer, term(predicate, env)))
             left = left + x
         result, target, depth = term(miss, state), z3.IntVal(0 if counting else -1), z3.IntVal(n)
         for j in reversed(range(n)):
@@ -166,20 +175,23 @@ def replay(source, total, length, base, visit, miss, predicate, info):
             continue
         values = [bad.assignment.get(str(x), 0) for x in xs]
         pairs = [(x, z3.IntVal(v)) for x, v in zip(xs, values)]
+        params = {k: bad.assignment.get(str(x), 0) for k, x in frozen.items()}
+        pairs.extend((x, z3.IntVal(params[k])) for k, x in frozen.items())
         pairs.extend([(total, z3.IntVal(sum(values))), (length, z3.IntVal(n))])
 
         def number(expr):
             return z3.simplify(z3.substitute(expr, *pairs)).as_long()
 
         try:
-            actual = _native(source, info["function"], (values,))
+            inputs = [values, *params.values()]
+            actual = _native(source, info["function"], inputs)
             matches = [j for j, x in enumerate(values) if evaluate(predicate, dict(
                 index=j, value=x, length=n, left=sum(values[:j]), right=sum(values[j+1:]),
-                total=sum(values)))]
+                total=sum(values), **params))]
             expected = len(matches) if counting else next(iter(matches), -1)
             if actual == expected or actual != number(result) or expected != number(target):
                 raise ValueError
-            info.update(status="DISPROVED", evidence=dict(status="VIOLATION", inputs=[values],
+            info.update(status="DISPROVED", evidence=dict(status="VIOLATION", inputs=inputs,
                         actual=actual, expected=expected, depth=number(depth), length=n))
         except (ValueError, OSError, subprocess.SubprocessError, z3.Z3Exception):
             info.update(status="CHECK_ERROR", reason="下标扫描重放失败或结果不一致")
@@ -197,12 +209,11 @@ def analyze(source, spec, bound):
     minimum = goal.get("min_length", 0)
     if type(minimum) is not int or minimum < 0:
         raise ValueError("min_length 必须是非负整数")
-    predicate = condition(ast.parse(goal["when"], mode="eval").body,
-                          {"index", "value", "left", "right", "total", "length"})
-    name, *args = parse(source, counting)
+    name, params, *args = parse(source, counting)
+    predicate = condition(ast.parse(goal["when"], mode="eval").body, FIELDS.union(params))
     target = "下标个数" if counting else "最小下标，无解返回 -1"
     info = dict(function=name, first_match=not counting, count_match=counting, min_length=minimum,
-                api_calls=0, termination=True, checks={},
+                api_calls=0, termination=True, checks={}, parameters=params,
                 contract={"ensures": f"长度至少为 {minimum}，返回满足 {goal['when']} 的{target}"},
                 status="UNKNOWN", bound=bound)
     if prove(*args, predicate, info):

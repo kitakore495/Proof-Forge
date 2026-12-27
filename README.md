@@ -2,6 +2,25 @@
 
 把一段受限 Python 函数和人工确认的规约交给验证器。程序先从 AST 构建整数状态转移，尝试寻找循环不变量和终止度量，再由 Z3 独立检查。线索可以来自模板、离线模型回答或人工。验证失败时，系统尝试重放实际错误输入。
 
+## v3.23 · 外部整数参数与有序区间
+
+在项目根目录用已安装依赖的 Python 执行。三个例子从同名 TOML 读取已确认的规约。
+
+```powershell
+$py = ".\.venv\Scripts\python.exe"
+& $py -m proof_forge check examples/binary_search.py --bound 0
+& $py -m proof_forge check examples/insert_position.py --bound 0
+& $py -m proof_forge check examples/met_target.py --bound 0
+& $py -m experiments.interval_review
+& $py -m experiments.transfer_summary
+```
+
+- [704 查找](https://leetcode.com/problems/binary-search/description/)与 [35 插入位置](https://leetcode.com/problems/search-insert-position/description/)共用[有序区间验证器](proof_forge/interval.py)。在 `[interval]` 下指定 `goal = "first_equal"`、`"lower"` 或 `"upper"`，分别求首次相等下标（缺失返回 -1）、首个 ≥ 或首个 > 的下标（缺失返回长度）。
+- 前提是非降序整数列表和固定整数目标，允许重复值和空表。只支持双端点更新、元素与目标比较等受限结构。用小于目标和小于等于目标的元素数量表示两个分界，检查访问安全、区间保持、宽度下降和退出结果。没有证明对数复杂度。
+- [2798 达标计数](https://leetcode.com/problems/number-of-employees-who-met-the-target/description/)使用 `[count_match]` 下的 `when = "value >= target"`。计数和首次命中允许引用只读整数参数，也可以组合下标范围与阈值。普通扫描无需有序。
+
+固定的 21 份主解有 15 份获证。10 个额外开发对照单列。[AI 迁移实验与离线复现](experiments/transfer_review.md)使用另一组整数循环，分别统计通过的候选和程序。没有把区间验证器的进步计入模型收益。
+
 ## v3.22 · 组合列表规约与 AI 局部补充实验
 
 给非空整数列表定义一连串统计量，最后一个位置的结果作为返回目标。例如求连续子数组和的最大绝对值。

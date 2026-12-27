@@ -8,7 +8,7 @@ import tomllib
 
 from . import __version__, provider
 from .core import verify
-from .composition import compose
+from .composition import compose, observations
 from .vocabulary import vocabulary
 from .boundaries import probe
 from .counterexample import diagnose
@@ -199,12 +199,20 @@ def analyze(source, spec, *, bound=None, budget_ms=15000, candidates=None, deeps
                                                 for k, v in expressions.items())
             msg = provider.prompt(clean, stripped)
             if composable and not supplied:
+                trace = data["composition"]
                 msg += ("\nThe following inductive basis and rank are already verified, "
-                        "but this local exit violates the goal. It may be unreachable. "
+                        "but the exit obligation fails. Local states may be unreachable. "
                         "Return the missing facts as a conjunction in invariant and "
                         "repeat the fixed rank.\n" + json.dumps(dict(
                             basis=seed.invariant, rank=seed.rank,
-                            failure=describe(seed.model, seed.report))))
+                            failure=[] if "conflict" in trace else describe(seed.model, seed.report))))
+                if "conflict" in trace:
+                    msg += ("\nNo subset of these facts can meet these local obligations "
+                            "together. Suggest new relations. Include initial states, exclude "
+                            "bad exits, and if admitting a transition source admit its target.\n"
+                            + json.dumps(dict(facts=[f["text"] for f in trace["pool"]],
+                                              obligations=observations(
+                                                  seed.model, trace, trace["conflict"]["indices"]))))
             remaining()
             timeout = max(0.1, budget_ms / 1000 - (monotonic() - start) - 0.5)
             data["api_calls"] = 1

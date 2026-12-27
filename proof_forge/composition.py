@@ -7,6 +7,7 @@ import ast
 
 import z3
 
+from .feedback import state, state_inputs
 from .strengthen import eligible
 from .symbolic import formula
 from .synthesis import attempt
@@ -31,6 +32,7 @@ class Space:
         loop.validate()
         self.vcs = loop.conditions_for(combined)
         self.solver = z3.Solver()
+        self.cuts = []
 
     def learn(self, sample):
         """Only ground integer assignments enter the replayable lower bound."""
@@ -49,6 +51,47 @@ class Space:
         if not z3.is_false(z3.simplify(z3.substitute(cut, *fixed))):
             raise ValueError("sample does not refute the stated choice")
         self.solver.add(cut)
+        self.cuts.append(cut)
+
+    def conflict(self, remaining):
+        """Deletion shrinking. SAT witnesses survive subsequent deletions."""
+        checker = z3.Solver()
+        keep = list(range(len(self.cuts)))
+        escapes = []
+        for i in keep.copy():
+            checker.set(timeout=remaining())
+            status = checker.check(*(self.cuts[j] for j in keep if j != i))
+            if status == z3.unknown:
+                return None
+            if status == z3.unsat:
+                keep.remove(i)
+            else:
+                model = checker.model()
+                escapes.append([j for j, x in enumerate(self.switches)
+                                if z3.is_true(model.eval(x, model_completion=True))])
+        return dict(indices=keep, escapes=escapes)
+
+    def check_conflict(self, core, ms):
+        ids, escapes = core["indices"], core["escapes"]
+        if (not isinstance(ids, list) or not ids or not isinstance(escapes, list)
+                or len(ids) != len(escapes)
+                or any(type(i) is not int or not 0 <= i < len(self.cuts) for i in ids)
+                or ids != sorted(set(ids))):
+            raise ValueError("invalid conflict indices")
+        checker = z3.Solver()
+        checker.set(timeout=ms)
+        if checker.check(*(self.cuts[i] for i in ids)) != z3.unsat:
+            raise ValueError("insufficient conflict")
+        for omitted, choice in zip(ids, escapes):
+            if (not isinstance(choice, list)
+                    or any(type(i) is not int or not 0 <= i < len(self.switches) for i in choice)
+                    or choice != sorted(set(choice))):
+                raise ValueError("invalid witness")
+            fixed = [(s, z3.BoolVal(i in choice)) for i, s in enumerate(self.switches)]
+            for j in ids:
+                value = z3.simplify(z3.substitute(self.cuts[j], *fixed))
+                if not (z3.is_false(value) if j == omitted else z3.is_true(value)):
+                    raise ValueError("invalid deletion witness")
 
     def select(self, size, ms):
         self.solver.set(timeout=ms)
@@ -59,6 +102,20 @@ class Space:
         model = self.solver.model()
         return "sat", [i for i, x in enumerate(self.switches)
                        if z3.is_true(model.eval(x, model_completion=True))]
+
+
+def observations(loop, trace, indices):
+    """Present actual initial or successor states, never unused VC variables."""
+    rows = []
+    for i in indices:
+        sample = trace["samples"][i]
+        kind, values = sample["obligation"], sample["values"]
+        row = dict(kind=kind, inputs=state_inputs(loop, values),
+                   before=state(loop, loop.init if kind == "init" else loop.state, values))
+        if kind in ("preserve", "decrease"):
+            row["after"] = state(loop, loop.step, values)
+        rows.append(row)
+    return rows
 
 
 def compose(fn, contract, seed, pool, remaining):
@@ -97,6 +154,9 @@ def compose(fn, contract, seed, pool, remaining):
             size += 1
         else:
             trace["outcome"] = "exhausted"
+            core = space.conflict(remaining)
+            if core:
+                trace["conflict"] = core
             return None, trace
         # Rebuild from the original source IR and the unmodified contract.
         trial = attempt(fn, contract, conjunction(seed.invariant, pool, selected),
@@ -117,6 +177,8 @@ def replay_bound(fn, contract, trace, size, timeout_ms):
     space = Space(seed.model, pool)
     for sample in trace["samples"]:
         space.learn(sample)
+    if "conflict" in trace:
+        space.check_conflict(trace["conflict"], timeout_ms)
     status, _ = space.select(size, timeout_ms)
     if status != "unsat":
         raise ValueError("lower bound unconfirmed")

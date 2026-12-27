@@ -259,6 +259,8 @@ def explain(data):
             lines.append(f"已复核最少补充 {data['minimum']} 条（固定基础、度量和报告候选集合）。")
     elif data.get("rechecked") == "exhausted":
         lines.append(f"已复核候选集合不足。固定基础与度量，{data['pool_size']} 条候选的任何组合都无法完成证明。")
+        if data.get("conflict_size"):
+            lines.append(f"已复核 {data['conflict_size']} 条局部条件构成的不可删冲突及每条的删除见证。")
         lines.append("程序正确性仍未决，其他线索可能有效。")
     elif data.get("rechecked") == "list":
         lines.append("已按原目标离线重跑列表归纳。")
@@ -272,6 +274,11 @@ def explain(data):
         lines.append({"exhausted": "固定基础与度量下，当前候选的任何合取都不足以证明。",
                       "round_limit": "组合搜索达到轮次上限。",
                       "solver_unknown": "组合搜索的求解结果未决。"}.get(trace["outcome"], "组合未决。"))
+        if trace.get("conflict"):
+            ids = trace["conflict"]["indices"]
+            kinds = [trace["samples"][i]["obligation"] for i in ids]
+            lines.append(f"{len(trace['samples'])} 条记录中有一组 {len(ids)} 条的不可删冲突"
+                         f"（{', '.join(kinds)}）。局部状态不保证可达。")
     if "boundary" in data:
         stats = data["boundary"]
         lines.append(f"边界探测  {stats['tried']} 个合法输入，{stats['limited']} 个达到轮数上限。")

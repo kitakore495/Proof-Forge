@@ -37,7 +37,8 @@ def integer_report(source, spec, archive, ms):
         size = len(trace["pool"])
         replay_bound(fn, contract, trace, size, ms)
         return dict(function=fn.name, status="UNKNOWN", api_calls=0,
-                    rechecked="exhausted", pool_size=size)
+                    rechecked="exhausted", pool_size=size,
+                    conflict_size=len(trace.get("conflict", {}).get("indices", [])))
     text = archive["proof"]
     if contract_only(text) != contract:
         raise ValueError("报告中的证明改变了原始规约")

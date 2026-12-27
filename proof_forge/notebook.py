@@ -74,6 +74,20 @@ def render(data, description):
             label = "选用" if i in ids else "未选"
             parts.append(f"<b>#{i+1}　{label} · {safe(origin)}</b>" + block(item["text"]))
         parts.append("</section>")
+    if trace and trace.get("conflict") and status == "UNKNOWN":
+        core = trace["conflict"]
+        parts.append("<h2>为什么当前候选不够</h2><section>"
+                     "下面这组局部条件已经排除了全部组合。组内每条都不可删，"
+                     "其他组可能更短。删去一条后列出的组合仅满足组内剩余条件，仍需完整验证。")
+        for i, witness in zip(core["indices"], core["escapes"]):
+            kind = LABELS[trace["samples"][i]["obligation"]]
+            label = " + ".join(f"#{j+1}" for j in witness) or "仅基础关系"
+            parts.append(f"<p>去掉记录 {i+1:02}（{kind}），可选 <b>{label}</b></p>")
+        parts.append("<details><summary>固定基础、度量与候选编号</summary>" +
+                     block(trace["base"]) + block(trace["rank"]))
+        for j, item in enumerate(trace["pool"], 1):
+            parts.append(block(f"#{j}  " + item["text"]))
+        parts.append("</details></section>")
     if trace and trace["samples"]:
         parts.append("<h2>反模型怎样排除候选组合</h2>"
                      "<p>这些是验证条件允许的局部状态，未确认程序能够到达。展开查看排除依据。</p>")

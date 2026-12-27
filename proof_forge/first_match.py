@@ -171,6 +171,12 @@ def prove(total, length, base, visit, miss, predicates, output, info):
             entry += (lift(expr, entry),)
             following += (lift(expr, following),)
             names.append("@" + str(expr))
+            key, constant = (a.value for a in expr.args)
+            words = {"==": "等于", "!=": "不等于", "<": "小于", "<=": "不超过",
+                     ">": "大于", ">=": "至少为"}
+            detail = (f"计数 {key} 除以 {constant} 的余数" if expr.op == "%"
+                      else f"计数 {key} {words[expr.op]} {constant} 时取 1，否则取 0")
+            info.setdefault("observations", {})[names[-1]] = detail
     domain = length >= info["min_length"]
     active = z3.And(domain, i >= 0, i < length)
 

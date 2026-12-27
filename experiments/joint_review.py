@@ -18,7 +18,7 @@ def alternate(*streams):
         yield from (x for x in group if x is not None)
 
 
-def plans(base, proposals):
+def plans(base, proposals, limit=LIMIT):
     def combine(b, p):
         return f"({b}) and ({p})"
 
@@ -45,7 +45,7 @@ def plans(base, proposals):
 
     both = alternate(*(change_base(p) for p in proposals))
     streams = dict(base=basic(), model=model(), joint=alternate(basic(), model(), both))
-    return {name: list(islice(unique(stream), LIMIT)) for name, stream in streams.items()}
+    return {name: list(islice(unique(stream), limit)) for name, stream in streams.items()}
 
 
 def check(task, rank, text):

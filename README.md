@@ -2,6 +2,19 @@
 
 把一段受限 Python 函数和人工确认的规约交给验证器。程序先从 AST 构建整数状态转移，尝试寻找循环不变量和终止度量，再由 Z3 独立检查。线索可以来自模板、离线模型回答或人工。验证失败时，系统尝试重放实际错误输入。
 
+## v3.27 · 用反模型预筛不变量候选
+
+[实验记录](experiments/screen_review.md)比较同一候选顺序下的直接验证与预筛。在 10 个待修程序上，预筛组将搜索阶段的完整验证从 80 次降至 11 次，找回两个旧案例。新增样本没有额外获证。另做了 241 次事后复核，时间单列。
+
+[预筛器](proof_forge/prefilter.py)在固定程序和度量下，用已核实的失败赋值排除违反归纳条件的候选。局部状态不代表实际输入。只有完整验证可以给出证明。实验入口默认离线，普通 check 的验证策略不变。组合计数报告会解释余数和比较观察量。
+
+```powershell
+python -m experiments.screen_review | Set-Content -Encoding utf8 screen-run.jsonl
+python -m experiments.screen_summary screen-run.jsonl
+python -m experiments.screen_followup
+python -m proof_forge check examples/product_flags.py --bound 0
+```
+
 ## v3.26 · 同一规约检查不同写法
 
 [1822 数组元素积的符号](https://leetcode.com/problems/sign-of-the-product-of-an-array/) 有两份自写解答。[第一份](examples/product_counts.py)统计零和负数的个数，[第二份](examples/product_flags.py)只记录是否有零和负数个数的奇偶性。两者共用以下规约。

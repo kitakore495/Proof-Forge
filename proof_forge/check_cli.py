@@ -146,6 +146,8 @@ def explain(data):
                 lines.append("逐项归纳已证，最终结果等于所有命中位置的数量 @hits。")
             else:
                 lines.append("每次继续都已排除当前位置，因此命中时没有更早的答案，遍历完则无解。")
+            for label, detail in data.get("observations", {}).items():
+                lines.append(f"{label} 表示{detail}。")
             lines.extend(data["relations"])
         else:
             lines.append(f"未证义务 {data.get('failed', 'infer')}，检查结果 {data['checks']}。")

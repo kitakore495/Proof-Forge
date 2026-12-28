@@ -36,11 +36,11 @@ def matches(scan, xs, params):
             if evaluate(scan.goal, dict(params, i=i, j=j, left=xs[i], right=xs[j]))]
 
 
-# Only the exact string validated by position_ir.parse reaches this worker.
+# Only the exact string validated by a supported scan parser reaches this worker.
 _WORKER = """
 import json, sys
 src, name, args = json.loads(sys.stdin.buffer.read())
-scope = dict(__builtins__={}, enumerate=enumerate, int=int, bool=bool, list=list, sum=sum, len=len)
+scope = dict(__builtins__={}, range=range, enumerate=enumerate, int=int, bool=bool, list=list, sum=sum, len=len)
 exec(compile(src, "<checked scan>", "exec"), scope)
 print(json.dumps(scope[name](*args)))
 """
@@ -74,7 +74,8 @@ def refute(source, model, info, limit):
         xs = [value(model.xs[i]) for i in range(n)]
         params = {name: value(t) for name, t in model.params.items()}
         args = [xs, *params.values()]
-        got, depth = concrete(scan, xs, params)
+        got, depth = (model.concrete(xs, params) if hasattr(model, "concrete")
+                      else concrete(scan, xs, params))
         valid = matches(scan, xs, params)
         expected = bool(valid) == scan.positive
         correct = (got in valid if valid else got == []) if scan.pair else got == expected

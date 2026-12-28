@@ -123,6 +123,10 @@ class Model:
 
 
 def analyze(source, spec, bound):
+    import ast
+    if sum(isinstance(node, ast.For) for node in ast.walk(ast.parse(source))) == 2:
+        from .nested import analyze as nested
+        return nested(source, spec, bound)
     scan = parse(source, spec)
     model = Model(scan)
     info = dict(function=scan.name, parameters=list(scan.args), positions=True,

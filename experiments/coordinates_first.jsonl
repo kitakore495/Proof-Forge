@@ -1,0 +1,10 @@
+{"case": "start_gap", "model": "deepseek-flash", "digest": "834b14c22213c57411fde3686fa0dc1e0fb87c6b25897deaa081f190f117be8f", "content": "{\"a\":\"i\",\"b\":\"j-i\"}"}
+{"case": "end_gap", "model": "deepseek-flash", "digest": "0613a4b041d2416ccf5a119f787e0a1b019f4fb0fc13aa1b34b364750d837be1", "content": "{\"a\":\"i + (j - i) * (k // (j - i))\",\"b\":\"1 + (j - i) * (k // (j - i))\"}"}
+{"case": "mirror", "model": "deepseek-flash", "digest": "5ae7468e20dfebf05c8287c5d6182ccf0aaaad227349a9b84eb351df9c49b02f", "content": "{\"a\":\"i\",\"b\":\"j\"}"}
+{"case": "origin", "model": "deepseek-flash", "digest": "9338912bf1be3de700093f3455b2285d0c44fe0e8755da0468f8a07acc4351a7", "content": "{\"a\":\"i+1\",\"b\":\"j+1\"}"}
+{"case": "shift", "model": "deepseek-flash", "digest": "4b985df672969646b750aedf4bc61e8c3be01d1d52b6c229f66082ff3c552614", "content": "{\"a\":\"i\",\"b\":\"j\"}"}
+{"case": "stride", "model": "deepseek-flash", "digest": "7ded3a93e038e04f25906d6671ef9c67e5e1f1881d0d93ecc362bf7b667fdcc9", "content": "{\"a\":\"i\",\"b\":\"j\"}"}
+{"case": "fold", "model": "deepseek-flash", "digest": "af788e8595f8b4eb5618741b4c1e9211f9ae94c01779780a7c1294b4ce0666f4", "content": "{\"a\":\"i\",\"b\":\"j\"}"}
+{"case": "stagger", "model": "deepseek-flash", "digest": "247ebde69c76610e0936a62037be45f44667bfcfe3fbccee1df2a7508df102f3", "content": "{\"a\":\"i\",\"b\":\"j\"}"}
+{"case": "diamond", "model": "deepseek-flash", "digest": "b49b5970ad4e8b5f231453095b3846f266233140edb9b14efc231ecb93623ed2", "content": "{\"a\":\"i\",\"b\":\"j\"}"}
+{"case": "block", "model": "deepseek-flash", "digest": "ade8ce1584194a22f0360052770d074c7243a43fd82c0623387bb74393dfb272", "content": "{\"a\":\"i\",\"b\":\"j\"}"}

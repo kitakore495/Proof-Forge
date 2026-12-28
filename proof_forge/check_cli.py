@@ -73,7 +73,7 @@ def worker():
         elif "positions" in data:
             from .positions import analyze as analyze_positions
             if job["deepseek"] or job["candidates"] is not None:
-                raise ValueError("位置字典使用本地归纳，未发送解答")
+                raise ValueError("配对验证使用本地求证，未发送解答")
             result = analyze_positions(job["source"], job["spec"], 8 if job["bound"] is None else job["bound"])
         elif "pairs" in data:
             from .pairs import analyze as analyze_pairs
@@ -160,6 +160,14 @@ def explain(data):
             lines.append(f"规约期望 {evidence['expected']}，执行循环 {evidence['depth']} 轮。")
         elif data.get("positions"):
             lines.append(f"所有合法下标对 {evidence['valid_pairs']}，没有时应返回 []。")
+    elif data.get("nested") and status in ("PROVED", "UNKNOWN"):
+        lines.append(data["contract"]["ensures"])
+        if status == "PROVED":
+            lines.append("已证下标安全、命中有效和配对覆盖。两层有限枚举均终止。")
+        else:
+            lines.append(f"未完成配对验证 {data['checks']}，局部状态不等于真实反例。")
+            if data.get("search_inconclusive"):
+                lines.append("部分反例搜索未完成。")
     elif data.get("positions") and status in ("PROVED", "UNKNOWN"):
         lines.append(data["contract"]["ensures"])
         if status == "PROVED":

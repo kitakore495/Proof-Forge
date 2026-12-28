@@ -1,0 +1,3 @@
+[positions]
+when = "right - left == j - i"
+result = "pair"

@@ -116,7 +116,7 @@ class ExtremumAssignments(ast.NodeTransformer):
         return ast.fix_missing_locations(ast.copy_location(branch, node))
 
 
-def scan_function(source, *, parameters=False):
+def scan_function(source, *, parameters=False, returns=("int",)):
     tree = ast.parse(source)
     compile(tree, "<scan>", "exec")
     if len(tree.body) != 1 or not isinstance(tree.body[0], ast.FunctionDef):
@@ -127,9 +127,9 @@ def scan_function(source, *, parameters=False):
             or (not parameters and len(args.args) != 1)
             or any(a.annotation and ast.unparse(a.annotation) != "int" for a in args.args[1:])
             or args.posonlyargs or args.defaults or args.vararg or args.kwarg or args.kwonlyargs
-            or (fn.returns and ast.unparse(fn.returns) != "int")
+            or (fn.returns and ast.unparse(fn.returns) not in returns)
             or (args.args[0].annotation and ast.unparse(args.args[0].annotation) != "list[int]")):
-        raise ValueError("参数须为整数列表及本模式支持的整数参数，返回 int")
+        raise ValueError("参数须为整数列表及本模式支持的整数参数，返回类型仅允许 " + "、".join(returns))
     arr = args.args[0].arg
     extra = {a.arg for a in args.args[1:]}
     if extra & {"len", "sum", "enumerate"} or any(

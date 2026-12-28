@@ -1,0 +1,3 @@
+[positions]
+when = "left % 16 == right % 16"
+result = "pair"

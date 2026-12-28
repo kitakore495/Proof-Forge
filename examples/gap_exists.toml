@@ -1,0 +1,4 @@
+[positions]
+when = "left - right == delta or right - left == delta"
+result = "exists"
+allow_same = true

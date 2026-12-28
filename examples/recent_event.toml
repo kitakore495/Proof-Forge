@@ -1,0 +1,3 @@
+[positions]
+when = "left == right and j - i <= window"
+result = "exists"

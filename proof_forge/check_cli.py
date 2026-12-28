@@ -65,6 +65,16 @@ def worker():
                 raise ValueError("下标扫描仅支持本地证明，未发送解答")
             bound = 8 if job["bound"] is None else job["bound"]
             result = analyze_first(job["source"], job["spec"], bound)
+        elif "predicate_scan" in data:
+            from .predicate_scan import analyze as analyze_predicate
+            if job["deepseek"] or job["candidates"] is not None:
+                raise ValueError("布尔扫描使用本地归纳，未发送解答")
+            result = analyze_predicate(job["source"], job["spec"], 8 if job["bound"] is None else job["bound"])
+        elif "positions" in data:
+            from .positions import analyze as analyze_positions
+            if job["deepseek"] or job["candidates"] is not None:
+                raise ValueError("位置字典使用本地归纳，未发送解答")
+            result = analyze_positions(job["source"], job["spec"], 8 if job["bound"] is None else job["bound"])
         elif "pairs" in data:
             from .pairs import analyze as analyze_pairs
             if job["deepseek"] or job["candidates"] is not None:
@@ -148,6 +158,24 @@ def explain(data):
         lines.append("违反要求 " + data["contract"]["ensures"])
         if evidence["expected"] is not None:
             lines.append(f"规约期望 {evidence['expected']}，执行循环 {evidence['depth']} 轮。")
+        elif data.get("positions"):
+            lines.append(f"所有合法下标对 {evidence['valid_pairs']}，没有时应返回 []。")
+    elif data.get("positions") and status in ("PROVED", "UNKNOWN"):
+        lines.append(data["contract"]["ensures"])
+        if status == "PROVED":
+            if "local" in data["steps"][0]:
+                lines.append("任意位置不足以排除局部漏解状态，已用写入顺序加强归纳。")
+            label = {"any": "任意", "first": "最早", "last": "最近"}[data["policy"]]
+            lines.append(f"已证{label}历史位置关系、命中有效、继续时不漏解。有限扫描必终止。")
+        else:
+            for step in data["steps"]:
+                name, state = list(step["checks"].items())[-1]
+                lines.append(f"{step['method']}  {name} 未证  {state} {step.get('reason', '')}")
+                if step.get("order_insufficient"):
+                    lines.append("同一局部反模型仍满足位置顺序约束，不能据此认定程序有错。")
+            lines.append(f"未确认程序错误，反例搜索长度上限 {data['search_limit']}。")
+            if data.get("search_inconclusive"):
+                lines.append("部分反例搜索未完成。")
     elif status == "CHECK_ERROR" and evidence:
         lines.append("重放异常，停止判断。 " + evidence["status"] + " " + evidence["detail"])
     elif data.get("interval") and status in ("PROVED", "UNKNOWN"):
@@ -168,7 +196,9 @@ def explain(data):
         lines.append(data["contract"]["ensures"])
         lines.append("终止已证，按下标顺序遍历有限列表。")
         if status == "PROVED":
-            if data.get("counts"):
+            if data.get("predicate_scan"):
+                lines.append("首次命中时机与规约一致，命中和遍历结束时的布尔返回均已核对。")
+            elif data.get("counts"):
                 lines.append("逐项归纳已证，返回值等于各命中计数的指定组合。")
             elif data.get("count_match"):
                 lines.append("逐项归纳已证，最终结果等于所有命中位置的数量 @hits。")
@@ -373,7 +403,7 @@ def main(argv):
         if args.save_proof and data["status"] == "PROVED":
             with args.save_proof.open("x", encoding="utf8") as out:
                 out.write(data["proof"])
-            is_list = any(data.get(k) for k in ("sequence", "pairs", "frequency", "first_match", "count_match", "interval"))
+            is_list = any(data.get(k) for k in ("sequence", "pairs", "positions", "frequency", "first_match", "count_match", "interval"))
             print(("列表规约（用 check 重新归纳）  " if is_list else "证明线索  ") + str(args.save_proof))
         return CODES[data["status"]]
     except (ValueError, OSError) as exc:
